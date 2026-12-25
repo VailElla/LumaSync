@@ -1,6 +1,6 @@
 # Legal Notice & Rights Holder Channel
 
-> StrobeKit (working title) is an independent, clean-room, open-source lighting
+> LumaSync (working title) is an independent, clean-room, open-source lighting
 > control application project licensed under **Apache-2.0**.
 
 ---
@@ -24,7 +24,7 @@ This repository strictly excludes:
 
 ## 3. Hardware Safety & Radio Compliance
 
-- StrobeKit communicates with user-owned lighting hardware over standard OS Bluetooth Low Energy (BLE) APIs (`CoreBluetooth`).
+- LumaSync communicates with user-owned lighting hardware over standard OS Bluetooth Low Energy (BLE) APIs (`CoreBluetooth`).
 - Users are solely responsible for operating within local radio regulations and equipment thermal/electrical ratings.
 - This software is provided **"AS IS"** without warranty of any kind, as stated in Section 7 and Section 8 of the Apache License 2.0.
 

@@ -1,6 +1,6 @@
 # Planned CI Workflows
 
-No executable workflows are enabled yet while `StrobeKit` is in Phase 0 (pure-document scaffold).
+No executable workflows are enabled yet while `LumaSync` is in Phase 0 (pure-document scaffold).
 
 Planned gates when Swift implementation begins:
 

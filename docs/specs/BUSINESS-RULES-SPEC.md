@@ -1,4 +1,4 @@
-# Business Rules Specification (`StrobeKit`)
+# Business Rules Specification (`LumaSync`)
 
 > **Clean-Room Specification** — Status: Draft v0.1 (2026-12-25)
 > Scope: Product behavior, exposure math, persistence, clamping, group/preset
@@ -95,7 +95,7 @@ To prevent historical 8-bit modular wraparound defects (where negative FEC under
 | Compact touchscreen trigger | `A–F` + `1–3` (9 active groups) | 4 slots (`P1–P4`) | Keep UI focused; legacy addresses outside active set remain non-emitting |
 | Standard compact trigger | `A–F` + `1–3` (9 active groups) | Trimmed (TBD per ergonomics) | Uniform group card controls |
 | Mid-size / dial trigger | At least `A–F` | Evaluated per screen size | Exact count finalized before UI freeze |
-| Smartphone / desktop app (`StrobeKit`) | Dynamic active groups per connected profile | Unlimited local scenes (Phase 2: import/export) | Show only supported parameters for each connected device profile |
+| Smartphone / desktop app (`LumaSync`) | Dynamic active groups per connected profile | Unlimited local scenes (Phase 2: import/export) | Show only supported parameters for each connected device profile |
 
 ### Destructive Preset Action Safety
 

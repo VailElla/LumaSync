@@ -1,6 +1,6 @@
-# StrobeKit
+# LumaSync
 
-> **Provisional Working Title**: `StrobeKit` (verified available under `VailElla` with 0 global GitHub search hits on 2026-12-25; final repository name pending confirmation before publishing).
+> **Provisional Working Title**: `LumaSync` (verified available under `VailElla` with 0 global GitHub search hits on 2026-12-25; final repository name pending confirmation before publishing).
 
 Independent, clean-room, Apache-2.0 SwiftUI lighting control application scaffold built on a strict **specification-and-implementation separation** architecture.
 
@@ -25,7 +25,7 @@ Independent, clean-room, Apache-2.0 SwiftUI lighting control application scaffol
 ## Directory Layout
 
 ```text
-StrobeKit/
+LumaSync/
 ├── App/                       # App entry & platform targets (placeholder)
 ├── Packages/
 │   ├── StrobeCore/            # Pure domain rules & state models (placeholder)

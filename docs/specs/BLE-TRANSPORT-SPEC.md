@@ -1,4 +1,4 @@
-# BLE Transport & Bridge Protocol Specification (`StrobeKit`)
+# BLE Transport & Bridge Protocol Specification (`LumaSync`)
 
 > **Clean-Room Specification** — Status: Draft v0.1 (2026-12-25)
 > Scope: Factual wire-level interoperability parameters, framing, checksums,

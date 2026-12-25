@@ -1,4 +1,4 @@
-# StrobeKit Clean-Room & Contribution Rules (`AGENTS.md`)
+# LumaSync Clean-Room & Contribution Rules (`AGENTS.md`)
 
 This repository follows a strict **specification-and-implementation separation** (clean-room) model under **Apache-2.0**. Every human contributor and AI coding agent MUST follow these rules without exception.
 

@@ -1,4 +1,4 @@
-# Naming & Trademark Compliance Guide (`StrobeKit`)
+# Naming & Trademark Compliance Guide (`LumaSync`)
 
 ## 1. General Rule
 

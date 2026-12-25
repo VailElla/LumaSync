@@ -1,5 +1,5 @@
-StrobeKit
-Copyright 2026 VailElla and StrobeKit Contributors
+LumaSync
+Copyright 2026 VailElla and LumaSync Contributors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@ limitations under the License.
 Clean-Room Provenance & Scope Notice
 --------------------------------------------------------------------------------
 
-StrobeKit is an independent, clean-room Apache-2.0 implementation scaffold.
+LumaSync is an independent, clean-room Apache-2.0 implementation scaffold.
 It contains NO source code derived from GPL-licensed firmware-patching
 repositories or proprietary vendor software.
 
@@ -30,7 +30,7 @@ those specifications under the clean-room isolation rules in AGENTS.md.
 Trademark Notice
 --------------------------------------------------------------------------------
 
-StrobeKit is an independent, unofficial project and is not affiliated with,
+LumaSync is an independent, unofficial project and is not affiliated with,
 endorsed by, sponsored by, or authorized by any camera, flash, trigger, or
 continuous-light manufacturer. Any third-party names referenced strictly for
 interoperability identification belong to their respective owners.
