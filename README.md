@@ -1,6 +1,6 @@
 # LumaSync
 
-> **Provisional Working Title**: `LumaSync` (verified available under `VailElla` with 0 global GitHub search hits on 2026-12-25; final repository name pending confirmation before publishing).
+> **Repository**: `VailElla/LumaSync` (Apache-2.0 clean-room lighting control app; companion to GPL-3.0 firmware tool repository `VailElla/LumaFlash`).
 
 Independent, clean-room, Apache-2.0 SwiftUI lighting control application scaffold built on a strict **specification-and-implementation separation** architecture.
 

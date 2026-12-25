@@ -1,6 +1,6 @@
 # Legal Notice & Rights Holder Channel
 
-> LumaSync (working title) is an independent, clean-room, open-source lighting
+> LumaSync (`VailElla/LumaSync`) is an independent, clean-room, open-source lighting
 > control application project licensed under **Apache-2.0**.
 
 ---
@@ -30,10 +30,8 @@ This repository strictly excludes:
 
 ## 4. Rights Holder Notice & Takedown Process
 
-> `TODO(before-publish)`: replace the placeholders below once the public GitHub repository name and contact address are finalized.
-
-- **Issue Channel**: `https://github.com/VailElla/<repo-name>/issues/new`
-- **Maintainer Contact**: `<contact-email-or-noreply>`
+- **Issue Channel**: `https://github.com/VailElla/LumaSync/issues/new`
+- **Maintainer Contact**: `63608800+VailElla@users.noreply.github.com`
 
 Upon receiving a good-faith notice describing the claimed right, affected path/URL, and requested action, the maintainer commits to reviewing and responding promptly (target: **72 hours** for removal or wording adjustments). No formal legal demand letter is required to open a conversation.
 
