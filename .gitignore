@@ -1,0 +1,50 @@
+# macOS / Xcode / Swift
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcuserdatad/
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.mobileprovision
+
+# Binaries, firmware, vendor assets, archives
+*.bin
+*.dfu
+*.fri
+*.hex
+*.s19
+*.elf
+*.map
+*.exe
+*.msi
+*.dll
+*.zip
+*.rar
+*.7z
+*.pdf
+*.dmg
+*.apk
+*.aab
+
+# Reverse-engineering databases
+*.idb
+*.i64
+*.bndb
+*.ghidra
+
+# Secrets & local pairing data
+*.key
+*.pem
+*.p12
+*.pfx
+*.env
+.env.*
+pairing_*.json
+devices.local.json

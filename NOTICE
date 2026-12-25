@@ -1,0 +1,36 @@
+StrobeKit
+Copyright 2026 VailElla and StrobeKit Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+--------------------------------------------------------------------------------
+Clean-Room Provenance & Scope Notice
+--------------------------------------------------------------------------------
+
+StrobeKit is an independent, clean-room Apache-2.0 implementation scaffold.
+It contains NO source code derived from GPL-licensed firmware-patching
+repositories or proprietary vendor software.
+
+Protocol specifications in docs/specs/ describe factual, interoperable wire
+formats, physical-layer framing, and user-facing product behavior rules only.
+All future source code in this repository must be authored independently from
+those specifications under the clean-room isolation rules in AGENTS.md.
+
+--------------------------------------------------------------------------------
+Trademark Notice
+--------------------------------------------------------------------------------
+
+StrobeKit is an independent, unofficial project and is not affiliated with,
+endorsed by, sponsored by, or authorized by any camera, flash, trigger, or
+continuous-light manufacturer. Any third-party names referenced strictly for
+interoperability identification belong to their respective owners.
