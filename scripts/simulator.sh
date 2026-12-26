@@ -13,9 +13,11 @@ cleanup() {
 }
 trap cleanup EXIT
 simulator boot "$device"
+# iPadOS may keep its existing window shape when a multitasking app requests
+# rotation. Give only this test build a fixed full-screen aspect ratio.
 xcodebuild -quiet -project App/apple/LumaSync.xcodeproj -scheme LumaSync \
   -destination "generic/platform=iOS Simulator" -sdk iphonesimulator -derivedDataPath "$out" \
-  -configuration Release CODE_SIGNING_ALLOWED=NO build
+  -configuration Release INFOPLIST_KEY_UIRequiresFullScreen=YES CODE_SIGNING_ALLOWED=NO build
 simulator bootstatus "$device" -b
 app="$out/Build/Products/Release-iphonesimulator/LumaSync.app"
 bundle=io.github.vailella.lumasync
@@ -23,15 +25,14 @@ simulator install "$device" "$app"
 data=$(simulator get_app_container "$device" "$bundle" data)
 report="$data/Documents/self-test.json"
 for orientation in portrait landscape; do
-  rm -f "$report"
   simulator launch "$device" "$bundle" --self-test "--$orientation"
   for i in {1..60}; do
     if [[ -f "$report" ]]; then break; fi
     sleep 1
   done
   simulator io "$device" screenshot "$out/simulator-$orientation.png"
-  cp "$report" "$out/self-test-$orientation.json"
-  python3 - "$report" "$orientation" <<'CHECK'
+  mv "$report" "$out/self-test-$orientation.json"
+  python3 - "$out/self-test-$orientation.json" "$orientation" <<'CHECK'
 import json, sys
 with open(sys.argv[1]) as report:
     result = json.load(report)

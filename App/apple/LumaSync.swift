@@ -172,7 +172,11 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard CommandLine.arguments.contains("--self-test") else { return }
+    var finalPage = "devices"
     #if targetEnvironment(simulator)
+    finalPage = ["lights","timeline","scenes","settings","setup","handheld"].first {
+      CommandLine.arguments.contains("--show-" + $0)
+    } ?? "devices"
     let landscape = CommandLine.arguments.contains("--landscape")
     if let scene = webView.window?.windowScene {
       scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeLeft : .portrait)) {
@@ -190,7 +194,12 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
           const rect = main.getBoundingClientRect();
           const tabs = nav.getBoundingClientRect();
           const visible = [...document.querySelectorAll("button,input,select,summary")]
-            .filter(el => el.getClientRects().length && el.offsetWidth);
+            .filter(el => {
+              // WebKit can retain layout boxes for descendants of a collapsed disclosure.
+              const hidden = el.closest("details:not([open])");
+              if (hidden && !(el.tagName === "SUMMARY" && el.parentElement === hidden)) return false;
+              return el.getClientRects().length && el.offsetWidth;
+            });
           const failures = [];
           if (main.scrollWidth > main.clientWidth + 1) failures.push("page width");
           if (tabs.bottom > innerHeight+1 || tabs.right > innerWidth+1 ||
@@ -207,7 +216,10 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
           }
           main.scrollTop = main.scrollHeight;
           const last = visible.filter(el => main.contains(el)).at(-1);
-          if (last && last.getBoundingClientRect().bottom > rect.bottom+1) failures.push("inaccessible control");
+          if (last && last.getBoundingClientRect().bottom > rect.bottom+1) {
+            failures.push("inaccessible " + (last.id || last.dataset.action || last.tagName) +
+              " at " + last.getBoundingClientRect().bottom + " of " + rect.bottom);
+          }
           main.scrollTop = 0;
           audit[name] = failures;
         };
@@ -239,6 +251,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         result.draft = document.getElementById('l-dim').value;
         click('settings'); check('settings'); result.legal = document.querySelectorAll('details').length;
         click('devices');
+        if ('\(finalPage)' !== 'devices') click('\(finalPage)');
         document.getElementById("toast").hidden=true;
         result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.panel &&
           result.noOutput && result.steps === 1 && result.confirm && result.draft === '37' && result.legal > 0;
