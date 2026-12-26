@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync는 저전력 블루투스(BLE)로 플래시와 지속광 조명을 제어하기 위한 SwiftUI 프로젝트입니다.
+조명 제어 대상 플랫폼 **Windows · Android · iOS · macOS**
 
-## 0단계 · 명세와 프로젝트 골격
+## 1단계
 
-현재 저장소에는 설계 문서와 비어 있는 모듈 디렉터리가 있습니다. 아직 빌드하거나 설치할 수 있는 앱은 없습니다.
+Swift 참조 라이브러리와 하드웨어 없이 실행할 수 있는 테스트를 제공합니다. 클라이언트는 개발 중입니다. `swift test`
 
-클린룸 개발 방식에 따라 명세 작성과 코드 구현을 분리합니다. 연관 펌웨어 도구인 LumaFlash(GPL-3.0)는 별도 프로젝트로 관리합니다.
+클린룸 개발 방식에 따라 명세 작성과 코드 구현을 분리합니다. 연관 펌웨어 도구인 [LumaFlash](https://github.com/VailElla/LumaFlash)(GPL-3.0)는 별도 프로젝트로 관리합니다.
 
 ## 문서 안내
 
 - [조명 제어와 노출 규칙](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE 프로필과 직렬 브리지 프레임 형식](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI 구조와 데이터 흐름](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [기여자를 위한 클린룸 규칙](AGENTS.md)
 - [이름 지정 및 상표 지침](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ LumaSync는 저전력 블루투스(BLE)로 플래시와 지속광 조명을 제�
 | `docs/specs/` | 기능 및 통신 규격 |
 | `docs/architecture/` | 모듈 설계와 데이터 흐름 |
 | `docs/compliance/` | 이름 및 공개 전 점검 |
-| `.github/workflows/` | 도입 예정인 CI 검사 |
+| `.github/workflows/` | CI 검사 |
 
 ## 라이선스
 

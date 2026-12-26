@@ -22,6 +22,6 @@ This repository follows a strict **specification-and-implementation separation**
 
 ## 3. Engineering Discipline
 
-- **Current phase**: Scaffold & pure-document specification only. Do NOT add speculative business implementation code before the architecture and target repo name are approved.
+- **Current phase**: Four-platform implementation authorized. Follow docs/architecture/CROSS-PLATFORM.md and the clean-room specifications. Record gaps before implementing ambiguous wire behavior.
 - **Platform baseline**: Design core domain logic (`StrobeCore`) and protocol framing (`StrobeBLE`) as pure Swift packages decoupled from SwiftUI (`StrobeUI`), keeping business rules testable on macOS/Linux without hardware.
 - **Safety by default**: Preserve documented conservative defaults (`LOW` and overdrive OFF at initial/factory reset, standard exposure protocol default for new configs, per-receiver independent clamping, explicit confirmation on destructive preset overwrites/deletes).

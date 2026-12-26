@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-A SwiftUI project for controlling flashes and continuous lights over Bluetooth Low Energy (BLE).
+Shared lighting controls for **Windows · Android · iOS · macOS**
 
-## Phase 0 · Specifications and scaffold
+## Phase 1
 
-The repository contains design documents and empty module directories. There is no app to build or install yet.
+Swift reference libraries and hardware-free tests are available. Clients are in development. `swift test`
 
-LumaSync follows a clean-room process. Contributors write specifications separately from implementation. LumaFlash, the companion GPL-3.0 firmware tool, is maintained independently.
+LumaSync follows a clean-room process. Contributors write specifications separately from implementation. [LumaFlash](https://github.com/VailElla/LumaFlash), the companion GPL-3.0 firmware tool, is maintained independently.
 
 ## Reading guide
 
 - [Lighting and exposure rules](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE profiles and serial bridge frames](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI architecture and data flow](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Clean-room rules for contributors](AGENTS.md)
 - [Naming and trademark guidelines](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ LumaSync follows a clean-room process. Contributors write specifications separat
 | `docs/specs/` | Functional and wire specifications |
 | `docs/architecture/` | Module design and data flow |
 | `docs/compliance/` | Naming and publication checks |
-| `.github/workflows/` | Planned CI checks |
+| `.github/workflows/` | CI checks |
 
 ## License
 

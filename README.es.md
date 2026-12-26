@@ -5,19 +5,19 @@
 <strong>Español</strong> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync es un proyecto en SwiftUI para controlar flashes y luces continuas mediante Bluetooth Low Energy (BLE).
+Control de iluminación para **Windows · Android · iOS · macOS**
 
-## Fase 0 · Especificaciones y estructura inicial
+## Fase 1
 
-El repositorio contiene documentos de diseño y directorios vacíos para los módulos. Todavía no hay una aplicación que se pueda compilar o instalar.
+Hay bibliotecas de referencia en Swift y pruebas sin hardware. Los clientes están en desarrollo. `swift test`
 
-El proyecto sigue el método de sala limpia y separa la redacción de las especificaciones de la implementación. LumaFlash, la herramienta de firmware complementaria, se mantiene por separado bajo la licencia GPL-3.0.
+El proyecto sigue el método de sala limpia y separa la redacción de las especificaciones de la implementación. [LumaFlash](https://github.com/VailElla/LumaFlash), la herramienta de firmware complementaria, se mantiene por separado bajo la licencia GPL-3.0.
 
 ## Guía de lectura
 
 - [Reglas de iluminación y exposición](docs/specs/BUSINESS-RULES-SPEC.md)
 - [Perfiles BLE y tramas del puente serie](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [Arquitectura de SwiftUI y flujo de datos](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Normas de sala limpia para colaboradores](AGENTS.md)
 - [Guía de nombres y marcas](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ El proyecto sigue el método de sala limpia y separa la redacción de las especi
 | `docs/specs/` | Especificaciones funcionales y de comunicación |
 | `docs/architecture/` | Diseño de módulos y flujo de datos |
 | `docs/compliance/` | Revisión de nombres y publicación |
-| `.github/workflows/` | Comprobaciones de CI previstas |
+| `.github/workflows/` | Comprobaciones de CI |
 
 ## Licencia
 

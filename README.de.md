@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <strong>Deutsch</strong> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync ist ein SwiftUI-Projekt zur Steuerung von Blitzgeräten und Dauerlicht über Bluetooth Low Energy (BLE).
+Lichtsteuerung für **Windows · Android · iOS · macOS**
 
-## Phase 0 · Spezifikationen und Grundgerüst
+## Phase 1
 
-Das Repository enthält Entwurfsdokumente und leere Modulverzeichnisse. Es gibt noch keine App zum Kompilieren oder Installieren.
+Swift-Referenzbibliotheken und Tests ohne Geräte sind verfügbar. Die Clients sind in Entwicklung. `swift test`
 
-Das Clean-Room-Verfahren trennt die Erstellung der Spezifikationen von der Implementierung. Das ergänzende Firmware-Werkzeug LumaFlash wird separat unter der GPL-3.0 gepflegt.
+Das Clean-Room-Verfahren trennt die Erstellung der Spezifikationen von der Implementierung. Das ergänzende Firmware-Werkzeug [LumaFlash](https://github.com/VailElla/LumaFlash) wird separat unter der GPL-3.0 gepflegt.
 
 ## Dokumentation
 
 - [Regeln für Lichtsteuerung und Belichtung](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE-Profile und Rahmenformate der seriellen Brücke](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI-Architektur und Datenfluss](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Clean-Room-Regeln für Mitwirkende](AGENTS.md)
 - [Richtlinien zu Namen und Marken](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ Das Clean-Room-Verfahren trennt die Erstellung der Spezifikationen von der Imple
 | `docs/specs/` | Funktions- und Protokollspezifikationen |
 | `docs/architecture/` | Modulentwurf und Datenfluss |
 | `docs/compliance/` | Namensprüfung und Freigabecheck |
-| `.github/workflows/` | Geplante CI-Prüfungen |
+| `.github/workflows/` | CI-Prüfungen |
 
 ## Lizenz
 

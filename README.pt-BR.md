@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <strong>Português</strong>
 </p>
 
-LumaSync é um projeto em SwiftUI para controlar flashes e luzes contínuas via Bluetooth Low Energy (BLE).
+Controle de iluminação para **Windows · Android · iOS · macOS**
 
-## Fase 0 · Especificações e estrutura inicial
+## Fase 1
 
-O repositório contém documentos de projeto e diretórios vazios para os módulos. Ainda não há um aplicativo para compilar ou instalar.
+As bibliotecas de referência em Swift e os testes sem hardware estão disponíveis. Os aplicativos estão em desenvolvimento. `swift test`
 
-O projeto segue o método de sala limpa e separa a elaboração das especificações da implementação. A ferramenta complementar de firmware LumaFlash é mantida separadamente sob a licença GPL-3.0.
+O projeto segue o método de sala limpa e separa a elaboração das especificações da implementação. A ferramenta complementar de firmware [LumaFlash](https://github.com/VailElla/LumaFlash) é mantida separadamente sob a licença GPL-3.0.
 
 ## Guia de leitura
 
 - [Regras de iluminação e exposição](docs/specs/BUSINESS-RULES-SPEC.md)
 - [Perfis BLE e quadros da ponte serial](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [Arquitetura SwiftUI e fluxo de dados](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Regras de sala limpa para colaboradores](AGENTS.md)
 - [Guia de nomes e marcas](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ O projeto segue o método de sala limpa e separa a elaboração das especificaç
 | `docs/specs/` | Especificações funcionais e de comunicação |
 | `docs/architecture/` | Estrutura dos módulos e fluxo de dados |
 | `docs/compliance/` | Verificação de nomes e publicação |
-| `.github/workflows/` | Verificações previstas de integração contínua |
+| `.github/workflows/` | Verificações de CI |
 
 ## Licença
 

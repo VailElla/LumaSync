@@ -1,0 +1,14 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  swift:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check.py
+      - run: swift test

@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <strong>Français</strong> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync est un projet SwiftUI qui vise à piloter des flashs et des éclairages continus via Bluetooth Low Energy (BLE).
+Pilotage de l’éclairage pour **Windows · Android · iOS · macOS**
 
-## Phase 0 · Spécifications et structure initiale
+## Phase 1
 
-Le dépôt contient les documents de conception et des répertoires vides pour les modules. Il n’y a pas encore d’application à compiler ou à installer.
+Les bibliothèques de référence Swift et les tests sans matériel sont disponibles. Les clients sont en développement. `swift test`
 
-Le projet suit une démarche en salle blanche qui sépare la rédaction des spécifications de leur mise en œuvre. LumaFlash, l’outil complémentaire de gestion des micrologiciels, est maintenu séparément sous licence GPL-3.0.
+Le projet suit une démarche en salle blanche qui sépare la rédaction des spécifications de leur mise en œuvre. [LumaFlash](https://github.com/VailElla/LumaFlash), l’outil complémentaire de gestion des micrologiciels, est maintenu séparément sous licence GPL-3.0.
 
 ## Guide de lecture
 
 - [Règles d’éclairage et d’exposition](docs/specs/BUSINESS-RULES-SPEC.md)
 - [Profils BLE et trames du pont série](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [Architecture SwiftUI et flux de données](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Règles de développement en salle blanche](AGENTS.md)
 - [Guide des noms et des marques](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ Le projet suit une démarche en salle blanche qui sépare la rédaction des spé
 | `docs/specs/` | Spécifications fonctionnelles et protocolaires |
 | `docs/architecture/` | Conception des modules et flux de données |
 | `docs/compliance/` | Vérification des noms avant publication |
-| `.github/workflows/` | Contrôles d’intégration continue prévus |
+| `.github/workflows/` | Contrôles d’intégration continue |
 
 ## Licence
 

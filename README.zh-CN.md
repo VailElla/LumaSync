@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync 是一个 SwiftUI 项目，旨在通过低功耗蓝牙（BLE）控制闪光灯和常亮灯。
+跨平台灯光控制项目，面向 **Windows · Android · iOS · macOS**
 
-## 阶段 0 · 规范与项目骨架
+## 阶段 1
 
-仓库目前包含设计文档和预留的模块目录，尚无可构建或安装的应用。
+已提供 Swift 参考库和无硬件测试，客户端正在开发。 `swift test`
 
-项目遵循净室开发流程，规范编写与代码实现分开进行。配套的固件工具 LumaFlash 采用 GPL-3.0 许可，独立维护。
+项目遵循净室开发流程，规范编写与代码实现分开进行。配套的固件工具 [LumaFlash](https://github.com/VailElla/LumaFlash) 采用 GPL-3.0 许可，独立维护。
 
 ## 文档导航
 
 - [灯光控制与曝光规则](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE 通信配置与串口桥接帧格式](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI 架构与数据流](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [贡献者净室开发规则](AGENTS.md)
 - [命名与商标指南](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ LumaSync 是一个 SwiftUI 项目，旨在通过低功耗蓝牙（BLE）控制�
 | `docs/specs/` | 功能与通信协议规范 |
 | `docs/architecture/` | 模块设计与数据流 |
 | `docs/compliance/` | 命名与发布前检查 |
-| `.github/workflows/` | 规划中的持续集成检查 |
+| `.github/workflows/` | 持续集成检查 |
 
 ## 许可
 

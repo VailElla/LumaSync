@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <strong>Русский</strong> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync — проект на SwiftUI для управления вспышками и источниками постоянного света по Bluetooth Low Energy (BLE).
+Управление освещением для **Windows · Android · iOS · macOS**
 
-## Этап 0 · Спецификации и каркас проекта
+## Этап 1
 
-В репозитории есть проектная документация и пустые каталоги модулей. Приложения для сборки или установки пока нет.
+Доступны эталонные библиотеки Swift и тесты без оборудования. Клиенты в разработке. `swift test`
 
-Проект следует методу «чистой комнаты». Подготовка спецификаций отделена от реализации. Сопутствующий инструмент для работы с прошивками LumaFlash развивается отдельно под лицензией GPL-3.0.
+Проект следует методу «чистой комнаты». Подготовка спецификаций отделена от реализации. Сопутствующий инструмент для работы с прошивками [LumaFlash](https://github.com/VailElla/LumaFlash) развивается отдельно под лицензией GPL-3.0.
 
 ## Документация
 
 - [Правила управления светом и экспозицией](docs/specs/BUSINESS-RULES-SPEC.md)
 - [Профили BLE и кадры последовательного моста](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [Архитектура SwiftUI и потоки данных](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Правила «чистой комнаты» для участников](AGENTS.md)
 - [Рекомендации по названиям и товарным знакам](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ LumaSync — проект на SwiftUI для управления вспышк�
 | `docs/specs/` | Функциональные требования и протоколы |
 | `docs/architecture/` | Структура модулей и потоки данных |
 | `docs/compliance/` | Проверка названий и подготовка к публикации |
-| `.github/workflows/` | Планируемые проверки CI |
+| `.github/workflows/` | Проверки CI |
 
 ## Лицензия
 

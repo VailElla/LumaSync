@@ -5,19 +5,19 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync は、Bluetooth Low Energy（BLE）でストロボと定常光ライトを制御するための SwiftUI プロジェクトです。
+照明制御の対象プラットフォーム **Windows · Android · iOS · macOS**
 
-## フェーズ 0 · 仕様とひな形
+## フェーズ 1
 
-現在のリポジトリには設計文書と空のモジュール用ディレクトリがあり、ビルドやインストールが可能なアプリはまだありません。
+Swift の参照実装と実機不要のテストを提供しています。クライアントは開発中です。 `swift test`
 
-クリーンルーム方式を採用し、仕様の作成と実装を分離しています。関連するファームウェアツール LumaFlash（GPL-3.0）は別のプロジェクトとして管理されています。
+クリーンルーム方式を採用し、仕様の作成と実装を分離しています。関連するファームウェアツール [LumaFlash](https://github.com/VailElla/LumaFlash)（GPL-3.0）は別のプロジェクトとして管理されています。
 
 ## ドキュメント
 
 - [調光と露出のルール](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE プロファイルとシリアルブリッジのフレーム形式](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI の構成とデータフロー](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [コントリビューター向けクリーンルーム規則](AGENTS.md)
 - [命名と商標のガイドライン](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
@@ -33,7 +33,7 @@ LumaSync は、Bluetooth Low Energy（BLE）でストロボと定常光ライト
 | `docs/specs/` | 機能と通信プロトコルの仕様 |
 | `docs/architecture/` | モジュール設計とデータフロー |
 | `docs/compliance/` | 命名と公開前のチェック |
-| `.github/workflows/` | 導入予定の CI チェック |
+| `.github/workflows/` | CI チェック |
 
 ## ライセンス
 
