@@ -17,9 +17,10 @@ ditto "$out/mac/Build/Products/Release/LumaSync.app" "$app"
 mkdir -p "$app/Contents/Helpers"
 cp "$out/lumasync" "$app/Contents/Helpers/lumasync"
 cp "$out/THIRD-PARTY.txt" "$app/Contents/Resources/"
-python3 scripts/icon.py "$out/AppIcon.iconset"
-iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$out/AppIcon.iconset"
-plutil -replace CFBundleIconFile -string AppIcon "$app/Contents/Info.plist"
+test -s "$app/Contents/Resources/AppIcon.icns"
+ios="$out/device/Build/Products/Release-iphoneos/LumaSync.app"
+test -s "$ios/Assets.car"
+test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$ios/Info.plist")" = AppIcon
 lipo "$app/Contents/MacOS/LumaSync" -verify_arch arm64 x86_64
 lipo "$app/Contents/Helpers/lumasync" -verify_arch arm64 x86_64
 codesign --force --sign - "$app/Contents/Helpers/lumasync"

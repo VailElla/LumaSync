@@ -7,7 +7,7 @@
 
 Shared lighting controls for **Windows · Android · iOS · macOS**
 
-**0.1.0** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.1** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 

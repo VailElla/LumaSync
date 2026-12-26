@@ -4,6 +4,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+import icon
 
 root = Path(__file__).resolve().parents[1]
 web = root / "App/web"
@@ -19,6 +22,8 @@ reviewed = {
 }
 
 def build():
+    if sys.platform == "darwin":
+        icon.apple(root/"App/apple/Generated/Assets.xcassets")
     data = subprocess.check_output(["cargo","metadata","--format-version","1","--locked"],cwd=crate,env=env)
     licenses = []
     for package in json.loads(data)["packages"]:

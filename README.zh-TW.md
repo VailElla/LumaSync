@@ -7,7 +7,7 @@
 
 跨平台燈光控制專案，適用平台為 **Windows · Android · iOS · macOS**
 
-**0.1.0** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.1** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 安裝
 

@@ -23,7 +23,7 @@ Mobile clients keep settings, groups and scenes in private WebView storage. Mesh
 
 Simulator mode is the default. The serial editor uses explicit B0–B6 fields and displays ACKs and B8/B9/BA telemetry. Select the CRC scope for each physical bridge. Windows uses a compatible browser's Web Bluetooth and Web Serial APIs. macOS uses CoreBluetooth and `/dev/cu.*`. iOS and Android can connect to a BLE serial bridge with user-supplied GATT UUIDs. Grant device access only for your own hardware.
 
-| Profile | Available in 0.1.0 | Verification boundary |
+| Profile | Available in 0.1.1 | Verification boundary |
 | --- | --- | --- |
 | A / D | Mesh Proxy GATT, manual and file key import, complete externally authenticated PDUs | No automatic vendor application packet construction, IV sync or Mesh key use until layouts are verified |
 | B | FEE9 GATT and little-endian XMODEM over a supplied body | Enter the complete characteristic UUID |
@@ -46,11 +46,11 @@ swift test
 python3 scripts/check.py
 ```
 
-The asset step generates `App/web/engine.js` and `App/web/legal.js`. Repeat after changing the Rust library or license notices. Generated files stay local. The build checks the Cargo license allowlist and bundles attribution. The locked dependencies are available under MIT or Apache-2.0 terms, with the Unicode data notice included. No third-party app framework is required.
+The asset step generates `App/web/engine.js` and `App/web/legal.js`. On macOS this step also generates the Xcode app icon catalog in `App/apple/Generated/Assets.xcassets`. Repeat after changing the Rust library, artwork or license notices. Generated files stay local. The build checks the Cargo license allowlist and bundles attribution. The locked dependencies are available under MIT or Apache-2.0 terms, with the Unicode data notice included. No third-party app framework is required.
 
 ### Windows x64
 
-Install the MSVC Rust toolchain and the Visual C++ build tools. Run `python scripts/desktop.py windows`, then `python tests/cli.py .build/windows/LumaSync.exe`. The ZIP includes the executable, instructions and notices. Cross-compilation on macOS uses the `x86_64-pc-windows-gnullvm` Rust target with LLVM-MinGW and the matching Cargo linker configured. No Rust installation is needed to run the package.
+Install the MSVC Rust toolchain and the Visual C++ build tools with a Windows SDK. The resource compiler embeds a multi-resolution icon in the executable. Run `python scripts/desktop.py windows`, then `python tests/cli.py .build/windows/LumaSync.exe`. The ZIP includes the executable, instructions and notices. Cross-compilation on macOS uses the `x86_64-pc-windows-gnullvm` Rust target with LLVM-MinGW on PATH (including its resource compiler) and the matching Cargo linker configured. No Rust installation is needed to run the package.
 
 ### Android
 

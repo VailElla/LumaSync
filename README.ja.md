@@ -7,7 +7,7 @@
 
 照明制御の対象プラットフォーム **Windows · Android · iOS · macOS**
 
-**0.1.0** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.1** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## インストール
 
