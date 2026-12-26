@@ -1,36 +1,48 @@
 # Four-platform architecture
 
-This design supersedes the [initial SwiftUI-only plan](SWIFTUI-APP-STRUCTURE.md). The Rust library in `rust/` supplies the domain model, exposure math, protocol framing and simulator. `scripts/assets.py` compiles that library to WebAssembly and embeds it as a local script. The desktop CLI links the same crate natively. The Swift packages remain independently testable references.
+This design supersedes the [initial SwiftUI-only plan](SWIFTUI-APP-STRUCTURE.md). The Rust library in `rust/` supplies the continuous-light model, protocol framing and handheld event decoder. An isolated simulator and exposure reference functions support development and old studio files. `scripts/assets.py` compiles that library to WebAssembly and embeds it as a local script. The desktop CLI links the same crate natively. The Swift packages remain independently testable references.
 
 ## Boundaries
 
 | Component | Responsibility |
 | --- | --- |
 | `rust/src/domain.rs` | D1 selection, D2 bounds, signed APEX-8 arithmetic, TCM mapping, settings, scenes and steps |
-| `rust/src/wire.rs` | SerialBridgeV1, telemetry, profile envelopes, simulator, Direct-EV properties |
+| `rust/src/wire.rs` | SerialBridgeV1, telemetry, panel events, profile envelopes and development fixtures |
 | `rust/src/lib.rs` | Synchronous JSON calls on a reusable WebAssembly buffer after asynchronous startup |
 | `rust/src/session.rs` | Desktop file lock, atomic replacement, per-field conflict handling and bridge delivery receipts |
-| `App/web/` | English and Chinese offline views, two-step confirmations, per-group TCM history, transport adapters |
+| `App/web/` | English and Chinese offline views, two-step confirmations, connection guidance, separate light and panel adapters |
 | `App/android/` | Local-only WebView, runtime permissions, GATT and manufacturer advertising |
 | `App/apple/` | WKWebView, CoreBluetooth, macOS USB serial and desktop helper |
 | `rust/src/server.rs` | Windows browser launch and loopback-only UI, fixed assets and same-origin studio API |
 
-Desktop interfaces and [CLI](../CLI.md) read and edit one studio. Each transaction locks a stable sibling file, reads the current state, applies a typed command or a field-level change set and replaces the file atomically. CLI flash commands are never routed to a connected device implicitly. A user can share the current bridge in Devices for explicit `--live` commands. One UI claims the connection, drains a single pending request and records delivery and controller acknowledgement separately. A disconnected session expires. Commands are never replayed automatically after a disconnect.
+Desktop interfaces and [CLI](../CLI.md) read and edit one studio. Each transaction locks a stable sibling file, reads the current state, applies a typed command or a field-level change set and replaces the file atomically. The interface starts disconnected. The CLI lists a physical bridge only when the user shares it. Development devices are listed with `mock devices`. A user can share the current bridge in Devices for explicit `--live` commands. One UI claims the connection, drains a single pending request and records delivery and controller acknowledgement separately. A disconnected session expires. Commands are never replayed automatically after a disconnect.
 
 Mobile clients keep settings, groups and scenes in private WebView storage. Mesh keys, addresses and connection details are excluded from snapshots. File import uses the system picker and a JSON object with `netKey` and `appKey` as two 32-character hexadecimal strings. Only import material you are authorized to use. Key bytes stay in session memory and are cleared when the user disconnects, changes profile, leaves the page or chooses Clear keys.
 
 ## Transport coverage
 
-Simulator mode is the default. The serial editor uses explicit B0–B6 fields and displays ACKs and B8/B9/BA telemetry. Select the CRC scope for each physical bridge. Windows uses a compatible browser's Web Bluetooth and Web Serial APIs. macOS uses CoreBluetooth and `/dev/cu.*`. iOS and Android can connect to a BLE serial bridge with user-supplied GATT UUIDs. Grant device access only for your own hardware.
+**Devices → Find nearby devices** starts a Bluetooth search. When a device provides the documented `FEC0` service with a writable `FEC7` and notifying `FEC8`, **Read status** sends `F0 B6 01 00 D8`. A valid `B9` reply enables the white-light editor. The observed output uses group A, mask 64 and mode 1 by default. Brightness is expressed in percent and temperature in units of 100 K. A controller acknowledgement confirms receipt only. Selecting an unsupported service shows the discovery result without sending a guessed command.
 
-| Profile | Available in 0.1.1 | Verification boundary |
+**Connect a controller** also supports manual setup and importing a local connection file. The following JSON example describes the observed Bluetooth transport. For custom devices, set `scope` to `include` or `exclude` according to whether their CRC includes the start byte. Omit `notify` only for a send-only link. This manual path exposes raw byte fields, so it is intended for controllers with known mappings.
+
+```json
+{"kind":"ble","scope":"include","service":"fec0","write":"fec7","notify":"fec8"}
+```
+
+Windows uses a compatible browser's Web Bluetooth and Web Serial APIs. macOS uses CoreBluetooth and `/dev/cu.*`. A macOS serial file can contain `{"kind":"serial","scope":"include","path":"/dev/cu.YOUR_PORT"}`. On Windows the browser prompts for a serial port. The iOS and Android adapters use Bluetooth.
+
+**Link a handheld controller** opens a second connection for incoming changes. Select the output first, connect the handheld, select its group and choose **Start following**. Changing the input group or losing a link stops forwarding. See [the wire contract and hardware evidence](../specs/PANEL-LINK.md). The two device roles must use separate physical endpoints.
+
+The other transport profiles are under **Advanced · protocol tools** for manual interoperability work. They do not appear as discovered or verified lamps.
+
+| Profile | Available in 0.1.2 | Verification boundary |
 | --- | --- | --- |
 | A / D | Mesh Proxy GATT, manual and file key import, complete externally authenticated PDUs | No automatic vendor application packet construction, IV sync or Mesh key use until layouts are verified |
 | B | FEE9 GATT and little-endian XMODEM over a supplied body | Enter the complete characteristic UUID |
 | C | A002 GATT, 55 AA and MODBUS framing, separate five-byte body plus legacy XOR | Select the correct write characteristic or enter both legacy UUIDs |
 | E | Android manufacturer advertisement with explicit fields and observation of mobile UUID lists | Mobile UUID encoding is read-only. No inferred slider mapping |
 
-[Issue #2](https://github.com/VailElla/LumaSync/issues/2) tracks missing independent captures, range semantics, bridge mappings and vendor envelopes. Simulated replies establish framing and UI behavior. Actual compatibility depends on verified device information.
+[Issue #2](https://github.com/VailElla/LumaSync/issues/2) tracks missing independent captures, range semantics, bridge mappings and vendor envelopes. The development fixtures test framing and interface behavior. Direct lamp changes and end-to-end handheld forwarding still require physical verification.
 
 ## Build from a clean checkout
 
@@ -67,4 +79,4 @@ python3 tests/cli.py .build/darwin/lumasync
 bash scripts/simulator.sh
 ```
 
-The packaging script builds the unsigned iOS device target and universal macOS app, embeds the CLI helper, applies an ad hoc signature and verifies the DMG. The DMG is not notarized. The simulator script uses Xcode's installed iOS runtime and a temporary device set under `.build`, installs and launches a simulator-only self-test, saves its JSON report and screenshot, then removes the test device. Set `LUMA_DEVICE` to a supported simulator model if needed.
+The packaging script builds the unsigned iOS device target and universal macOS app, embeds the CLI helper, applies an ad hoc signature and verifies the DMG. The DMG is not notarized. The simulator script uses Xcode's installed iOS runtime and a temporary device set under `.build`, installs and launches a simulator-only self-test, checks both orientations, saves JSON reports and screenshots, then removes the test device. Set `LUMA_DEVICE` to a supported simulator model if needed.

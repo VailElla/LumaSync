@@ -5,6 +5,7 @@ import Foundation
 // WebKit, central callbacks and serial events share the main queue.
 final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private let emit: ([String: Any]) -> Void
+  weak var counterpart: Radio?
   private var central: CBCentralManager?
   private var devices: [CBPeripheral] = []
   private var selected: CBPeripheral?
@@ -13,6 +14,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var notifyID: CBUUID?
   private var writer: CBCharacteristic?
   private var receiver: CBCharacteristic?
+  private var inputOnly = false
+  private var inspecting = false
   private var ready = false
   private var waitingForAck = false
   #if os(macOS)
@@ -36,6 +39,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     writer = nil
     receiver = nil
     ready = false
+    inspecting = false
+    inputOnly = false
     waitingForAck = false
   }
 
@@ -46,7 +51,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   private func connected() {
     ready = true
-    emit(["type": "ready"])
+    emit(["type": "ready", "detected": inspecting])
   }
 
   private func receive(_ bytes: Data) {
@@ -63,10 +68,16 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func handle(_ body: [String: Any]) {
     switch body["op"] as? String {
     case "close":
-      // Link.close immediately resets to mock mode. Only unsolicited loss emits closed.
+      // Only unsolicited loss emits closed.
       close()
     case "scan":
       close()
+      inputOnly = body["profile"] as? String == "Panel"
+      inspecting = body["profile"] as? String == "Nearby"
+      if inspecting {
+        central = CBCentralManager(delegate: self, queue: .main)
+        return
+      }
       serviceID = uuid(body["service"])
       writeID = uuid(body["write"])
       let notify = body["notify"] as? String ?? ""
@@ -75,10 +86,13 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             body["profile"] as? String != "E" else { return fail("Invalid GATT configuration") }
       central = CBCentralManager(delegate: self, queue: .main)
     case "select":
-      guard let central, central.isScanning, selected == nil,
+      guard let central, central.state == .poweredOn, selected == nil,
             let id = body["id"] as? Int, devices.indices.contains(id) else { return }
       central.stopScan()
       let device = devices[id]
+      guard counterpart?.selected?.identifier != device.identifier else {
+        return fail("Choose a separate device")
+      }
       selected = device
       devices.removeAll()
       device.delegate = self
@@ -126,7 +140,14 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard manager === central else { return }
     switch manager.state {
     case .poweredOn:
-      if selected == nil { manager.scanForPeripherals(withServices: nil) }
+      if selected == nil {
+        manager.scanForPeripherals(withServices: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak manager] in
+          guard let self, let manager, manager === self.central, manager.isScanning else { return }
+          manager.stopScan()
+          self.emit(["type": "scanEnd"])
+        }
+      }
     case .unknown: break
     default: fail("Bluetooth unavailable. Check power and permission.")
     }
@@ -137,13 +158,18 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard manager === central, manager.isScanning, selected == nil,
           !devices.contains(device), devices.count < 256 else { return }
     devices.append(device)
-    let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? ""
-    emit(["type": "found", "id": devices.count - 1, "rssi": RSSI, "name": name])
+    let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? device.name ?? ""
+    let connectable = advertisementData[CBAdvertisementDataIsConnectable] as? Bool ?? true
+    emit(["type": "found", "id": devices.count - 1, "rssi": RSSI, "name": name, "connectable": connectable])
   }
 
   func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {
-    guard manager === central, device === selected, let serviceID else { return }
-    device.discoverServices([serviceID])
+    guard manager === central, device === selected else { return }
+    if inspecting {
+      device.discoverServices(["FEC0", "1828", "FEE9", "A002"].map { CBUUID(string: $0) })
+    } else if let serviceID {
+      device.discoverServices([serviceID])
+    }
   }
 
   func centralManager(_ manager: CBCentralManager, didFailToConnect device: CBPeripheral, error: Error?) {
@@ -159,6 +185,20 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
     guard peripheral === selected else { return }
+    if inspecting {
+      guard error == nil else { return fail("Service discovery failed") }
+      if let bridge = peripheral.services?.first(where: { $0.uuid == CBUUID(string: "FEC0") }) {
+        serviceID = bridge.uuid
+        writeID = CBUUID(string: "FEC7")
+        notifyID = CBUUID(string: "FEC8")
+        peripheral.discoverCharacteristics([writeID, notifyID].compactMap { $0 }, for: bridge)
+        return
+      }
+      let services = (peripheral.services ?? []).map { $0.uuid.uuidString }
+      close()
+      emit(["type": "inspected", "services": services])
+      return
+    }
     guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == serviceID }) else {
       return fail("Service unavailable")
     }
@@ -167,12 +207,14 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
     guard peripheral === selected, service.uuid == serviceID else { return }
-    guard error == nil, let chars = service.characteristics,
-          let tx = chars.first(where: { $0.uuid == writeID }),
-          !tx.properties.intersection([.write, .writeWithoutResponse]).isEmpty else {
-      return fail("Writable characteristic unavailable")
+    guard error == nil, let chars = service.characteristics else { return fail("Service discovery failed") }
+    if !inputOnly {
+      guard let tx = chars.first(where: { $0.uuid == writeID }),
+            !tx.properties.intersection([.write, .writeWithoutResponse]).isEmpty else {
+        return fail("Writable characteristic unavailable")
+      }
+      writer = tx
     }
-    writer = tx
     guard let notifyID else { return connected() }
     guard let rx = chars.first(where: { $0.uuid == notifyID }),
           !rx.properties.intersection([.notify, .indicate]).isEmpty else {

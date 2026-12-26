@@ -5,9 +5,9 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-跨平台灯光控制项目，面向 **Windows · Android · iOS · macOS**
+常亮灯控制应用，适用于 **Windows · Android · iOS · macOS**
 
-**0.1.1** · [下载最新版本](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [下载最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 安装
 
@@ -18,7 +18,9 @@
 
 ## 首次连接
 
-默认使用模拟器，无需硬件即可试用。连接真实桥接器时，请按控制器要求明确选择 CRC-8 校验是否包含起始字节 `0xF0`。A–E 协议配置仍有规范缺口，详见 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)。列出配置不代表已验证设备兼容性。
+打开灯具和蓝牙，在「灯具」中点「查找附近设备」，选择灯光控制器。点「读取状态」，收到回复后点「去调光」，即可设置开关、亮度和色温。未连接时可在本机编辑草稿。
+
+控制器回复表示已收到指令。灯具直连和[手持主控联动](docs/specs/PANEL-LINK.md)仍待实灯验证，设备兼容情况见 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)。
 
 ## 架构
 

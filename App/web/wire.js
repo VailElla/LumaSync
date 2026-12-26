@@ -99,6 +99,67 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return results;
     }
   }
+  // Panel notifications may be fragmented, coalesced or mixed with echoes.
+  class PanelInput {
+    constructor() {
+      this.reset();
+    }
+    reset(group) {
+      this.group = group;
+      this.queue = [];
+      this.previous = null;
+    }
+    push(bytes) {
+      const events = [];
+      for (const byte of bytes) {
+        this.queue.push(byte);
+        while (this.queue.length) {
+          const [start, cmd, length] = this.queue;
+          if (start !== 240) {
+            this.queue.shift();
+            continue;
+          }
+          if (cmd == null) break;
+          const size =
+            cmd === 190
+              ? 8
+              : cmd === 184
+                ? 9
+                : cmd === 185 || cmd === 186
+                  ? 12
+                  : null;
+          if (size == null) {
+            this.queue.shift();
+            continue;
+          }
+          if (length == null) break;
+          if (size !== length) {
+            this.queue.shift();
+            continue;
+          }
+          if (this.queue.length < length + 4) break;
+          const frame = this.queue.slice(0, length + 4);
+          if (maxim(frame.slice(0, -1)) !== frame.at(-1)) {
+            this.queue.shift();
+            continue;
+          }
+          this.queue.splice(0, frame.length);
+          if (cmd !== 190) continue;
+          let event;
+          try {
+            event = rust("panel", { data: frame });
+          } catch {
+            continue;
+          }
+          if (event.group !== this.group || event.seq === this.previous)
+            continue;
+          this.previous = event.seq;
+          events.push(event);
+        }
+      }
+      return events;
+    }
+  }
   class MockTransport {
     constructor(codec) {
       this.codec = codec;
@@ -226,6 +287,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     modbus,
     SerialBridgeV1,
     ResponseStream,
+    PanelInput,
     MockTransport,
     MeshKeys,
     profiles,

@@ -6,6 +6,10 @@
 
 ---
 
+## Product scope
+
+The [panel and continuous-light workflow](PANEL-LINK.md) supersedes the original mixed product plan. The application starts disconnected, offers real device discovery and never represents an offline edit or test exchange as an operation on a lamp. Only show supported settings for a selected output. Preserve the two-step scene confirmation and stored preferences. The following transmitter, exposure and flash contracts remain for compatibility tests and existing local data. They are outside the end-user light controls.
+
 ## 1. Core Architectural Principles
 
 1. **Shared Rules, Relative Power**: All device classes share one canonical business-rule model and relative power representation (`1/1` down through extended low floors, plus optional overdrive above `1/1`).
