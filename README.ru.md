@@ -7,7 +7,7 @@
 
 Управление освещением для **Windows · Android · iOS · macOS**
 
-**0.1.0** · [Скачать последнюю версию](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.1** · [Скачать последнюю версию](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Установка
 

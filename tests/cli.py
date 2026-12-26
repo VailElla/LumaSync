@@ -7,7 +7,22 @@ import sys
 import tempfile
 import urllib.request
 
+def verify_windows_icon(exe):
+    # Ask the same Windows shell API that provides the large and small Explorer icons.
+    from ctypes import byref, c_void_p, c_wchar_p, windll
+    large, small = c_void_p(), c_void_p()
+    count = windll.shell32.ExtractIconExW(c_wchar_p(exe), 0, byref(large), byref(small), 1)
+    try:
+        assert count > 0 and large.value and small.value, "Missing Windows application icon"
+    finally:
+        for handle in (large, small):
+            if handle.value:
+                windll.user32.DestroyIcon(handle)
+
+
 def verify(exe):
+    if sys.platform == "win32":
+        verify_windows_icon(exe)
     with tempfile.TemporaryDirectory() as tmp:
         state = str(pathlib.Path(tmp) / "session.json")
         count = 0
@@ -21,7 +36,7 @@ def verify(exe):
             data = json.loads(result.stdout)
             assert data["ok"] == (not fail), (args, data)
             return data.get("result")
-        assert call("version") == "0.1.0"
+        assert call("version") == "0.1.1"
         assert call("devices")[0]["id"] == "mock"
         settings = call("status")["settings"]
         assert settings["modeling"] and not settings["overdrive"] and not settings["low"]

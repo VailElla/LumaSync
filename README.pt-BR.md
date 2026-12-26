@@ -7,7 +7,7 @@
 
 Controle de iluminação para **Windows · Android · iOS · macOS**
 
-**0.1.0** · [Baixar a versão mais recente](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.1** · [Baixar a versão mais recente](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Instalação
 

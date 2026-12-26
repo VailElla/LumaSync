@@ -7,7 +7,7 @@
 
 조명 제어 대상 플랫폼 **Windows · Android · iOS · macOS**
 
-**0.1.0** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.1** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 설치
 

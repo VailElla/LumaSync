@@ -1,10 +1,13 @@
 """Package Windows x64 or the two-architecture macOS command-line helper."""
 from pathlib import Path
+import hashlib
+import os
 import shutil
 import subprocess
 import sys
 import zipfile
 import assets
+import icon
 
 root = assets.root
 target = sys.argv[1]
@@ -16,9 +19,34 @@ out.mkdir(parents=True,exist_ok=True)
 for path in ["LICENSE","NOTICE","LEGAL.md"]:
     shutil.copyfile(root/path,out/path)
 
+def windows_resource():
+    artwork = out / "LumaSync.ico"
+    icon.windows(artwork)
+    (out / "LumaSync.rc").write_text('1 ICON "LumaSync.ico"\n', encoding="ascii")
+    # A changed filename tells Cargo to relink an otherwise unchanged executable.
+    key = hashlib.sha256(artwork.read_bytes()).hexdigest()[:12]
+    if sys.platform == "win32":
+        compiler = shutil.which("rc.exe")
+        if not compiler:
+            kits = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin"
+            candidates = sorted(kits.glob("10.*/x64/rc.exe"))
+            if not candidates:
+                raise SystemExit("Install the Windows SDK resource compiler (rc.exe)")
+            compiler = candidates[-1]
+        resource = out / f"app-{key}.res"
+        command = [compiler, "/nologo", "/fo", resource.name, "LumaSync.rc"]
+    else:
+        resource = out / f"app-{key}.o"
+        command = ["x86_64-w64-mingw32-windres", "LumaSync.rc", "-O", "coff", "-o", resource.name]
+    subprocess.run(command, cwd=out, check=True)
+    return resource
+
+
 def build(triple,name):
-    subprocess.run(["cargo","build","--release","--bin","lumasync","--locked","--target",triple],
-                   cwd=assets.crate,env=assets.env,check=True)
+    command = ["cargo","rustc","--release","--bin","lumasync","--locked","--target",triple]
+    if target == "windows":
+        command.extend(["--", "-C", "link-arg=" + str(windows_resource())])
+    subprocess.run(command, cwd=assets.crate,env=assets.env,check=True)
     binary = "lumasync.exe" if "windows" in triple else "lumasync"
     shutil.copy2(assets.crate/"target"/triple/"release"/binary,out/name)
 
@@ -29,7 +57,7 @@ if target=="windows":
         assets.env["RUSTFLAGS"] += " -Clink-arg=-static"
     build(triple,"LumaSync.exe")
     (out/"START.txt").write_text(
-        "LumaSync 0.1.0\nExtract the ZIP and run LumaSync.exe. Leave its terminal open while using the UI.\n"
+        "LumaSync 0.1.1\nExtract the ZIP and run LumaSync.exe. Leave its terminal open while using the UI.\n"
         "Use a current browser supporting Web Bluetooth or Web Serial for hardware access.\n"
         "Offline simulator by default. Close the terminal or use Ctrl+C to stop the local server.\n"
         "Command line: LumaSync.exe --json help\n"
