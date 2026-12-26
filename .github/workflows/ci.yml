@@ -61,7 +61,7 @@ jobs:
           path: .build/android/unsigned.apk
           if-no-files-found: error
   apple:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       - run: rustup target add wasm32-unknown-unknown

@@ -137,7 +137,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard manager === central, manager.isScanning, selected == nil,
           !devices.contains(device), devices.count < 256 else { return }
     devices.append(device)
-    emit(["type": "found", "id": devices.count - 1, "rssi": RSSI])
+    let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? ""
+    emit(["type": "found", "id": devices.count - 1, "rssi": RSSI, "name": name])
   }
 
   func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {

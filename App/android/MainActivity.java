@@ -44,8 +44,10 @@ public final class MainActivity extends Activity {
         web.setImportantForAutofill(WebView.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                if (req.hasGesture() && "mailto".equals(req.getUrl().getScheme())) {
-                    Intent intent = new Intent(Intent.ACTION_SENDTO,req.getUrl());
+                boolean contact = "mailto".equals(req.getUrl().getScheme());
+                boolean issues = "https://github.com/VailElla/LumaSync/issues/new".equals(req.getUrl().toString());
+                if (req.hasGesture() && (contact || issues)) {
+                    Intent intent = new Intent(contact ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW,req.getUrl());
                     try { startActivity(intent); } catch (android.content.ActivityNotFoundException ignored) {}
                 }
                 return true;
@@ -226,7 +228,8 @@ public final class MainActivity extends Activity {
                     BluetoothDevice d=result.getDevice();
                     if (devices.contains(d) || devices.size()>=64) return;
                     devices.add(d);
-                    emit("found","id",devices.size()-1,"rssi",result.getRssi());
+                    emit("found","id",devices.size()-1,"rssi",result.getRssi(),
+                         "name", rec==null ? "" : rec.getDeviceName());
                 }
             };
             scanner.startScan(scan);

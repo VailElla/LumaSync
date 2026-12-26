@@ -173,12 +173,28 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : t("Not ready", "尚未就绪");
     b.classList.toggle("waiting", !link.ready);
   }
+  let origin;
   function ask(text, fn) {
     $("prompt").textContent = text;
     $("cancel").textContent = t("Cancel", "取消");
     $("confirm").textContent = t("Confirm", "确认");
     confirmAction = fn;
-    $("dialog").showModal();
+    const dialog = $("dialog");
+    dialog.style.transform = "";
+    dialog.showModal();
+    // A double tap on the initiating control must never land on Confirm.
+    const rect = $("confirm").getBoundingClientRect();
+    if (
+      origin &&
+      rect.left < origin.right &&
+      rect.right > origin.left &&
+      rect.top < origin.bottom &&
+      rect.bottom > origin.top
+    ) {
+      const space = dialog.getBoundingClientRect().top;
+      dialog.style.transform =
+        space > 90 ? "translateY(-90px)" : "translateY(-52px)";
+    }
     $("cancel").focus();
   }
   function cancel() {
@@ -534,7 +550,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       .map((d, i) =>
         btn(
           "choose-" + d.id,
-          t("Peripheral ", "外设 ") + (i + 1) + " · " + Number(d.rssi) + " dBm",
+          (d.name ? esc(d.name) : t("Peripheral ", "外设 ") + (i + 1)) +
+            " · " +
+            Number(d.rssi) +
+            " dBm",
         ),
       )
       .join(" ");
@@ -820,6 +839,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               "独立软件，按原样提供，不附担保。请遵守当地无线电规定及硬件限制。",
             ),
           ) +
+          '<p><a href="https://github.com/VailElla/LumaSync/issues/new" rel="noreferrer" ' +
+          (link.native ? "" : 'target="_blank"') +
+          ">" +
+          t("Contact via GitHub Issues", "通过 GitHub Issues 联系") +
+          "</a></p>" +
           '<a href="mailto:63608800+VailElla@users.noreply.github.com">63608800+VailElla@users.noreply.github.com</a>' +
           Object.entries(globalThis.legal || {})
             .map(
@@ -1174,7 +1198,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     render();
   }
   document.addEventListener("click", (e) => {
-    const id = e.target.closest("[data-action]")?.dataset.action;
+    const button = e.target.closest("[data-action]");
+    origin = button?.getBoundingClientRect();
+    const id = button?.dataset.action;
     if (id) action(id).catch((err) => toast(err.message));
   });
   window.addEventListener("pagehide", () => link.keys.clear());
