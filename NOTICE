@@ -17,7 +17,7 @@ limitations under the License.
 Clean-Room Provenance & Scope Notice
 --------------------------------------------------------------------------------
 
-LumaSync is an independent, clean-room Apache-2.0 implementation scaffold.
+LumaSync is an independent, clean-room Apache-2.0 implementation.
 It contains NO source code derived from GPL-licensed firmware-patching
 repositories or proprietary vendor software.
 

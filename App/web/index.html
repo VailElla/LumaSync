@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#101216" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'"
+    />
+    <title>LumaSync</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="engine.js"></script>
+    <script defer src="core.js"></script>
+    <script defer src="wire.js"></script>
+    <script defer src="transport.js"></script>
+    <script defer src="legal.js"></script>
+    <script defer src="session.js"></script>
+    <script defer src="ui.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span>LumaSync
+      </div>
+      <nav id="nav" aria-label="Navigation"></nav>
+      <div class="foot">LumaSync · v0.1.0<br />Apache-2.0</div>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <div id="eyebrow" class="eyebrow"></div>
+          <h1 id="title"></h1>
+        </div>
+        <button id="connection" data-action="devices"></button>
+      </header>
+      <section id="panel"></section>
+      <section id="monitor" hidden></section>
+    </main>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dialog">
+      <div id="prompt"></div>
+      <div class="row spread">
+        <button id="cancel"></button
+        ><button id="confirm" class="primary"></button>
+      </div>
+    </dialog>
+  </body>
+</html>

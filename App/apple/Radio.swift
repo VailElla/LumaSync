@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+import CoreBluetooth
+import Foundation
+
+// WebKit, central callbacks and serial events share the main queue.
+final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+  private let emit: ([String: Any]) -> Void
+  private var central: CBCentralManager?
+  private var devices: [CBPeripheral] = []
+  private var selected: CBPeripheral?
+  private var serviceID: CBUUID?
+  private var writeID: CBUUID?
+  private var notifyID: CBUUID?
+  private var writer: CBCharacteristic?
+  private var receiver: CBCharacteristic?
+  private var ready = false
+  private var waitingForAck = false
+  #if os(macOS)
+  private var port: SerialPort?
+  #endif
+
+  init(emit: @escaping ([String: Any]) -> Void) { self.emit = emit }
+
+  func close() {
+    #if os(macOS)
+    port?.close()
+    port = nil
+    #endif
+    central?.delegate = nil
+    if central?.isScanning == true { central?.stopScan() }
+    selected?.delegate = nil
+    if let selected { central?.cancelPeripheralConnection(selected) }
+    central = nil
+    devices.removeAll()
+    selected = nil
+    writer = nil
+    receiver = nil
+    ready = false
+    waitingForAck = false
+  }
+
+  private func fail(_ text: String) {
+    close()
+    emit(["type": "error", "text": text])
+  }
+
+  private func connected() {
+    ready = true
+    emit(["type": "ready"])
+  }
+
+  private func receive(_ bytes: Data) {
+    guard !bytes.isEmpty else { return }
+    emit(["type": "data", "hex": bytes.map { String(format: "%02X", $0) }.joined(separator: " ")])
+  }
+
+  private func uuid(_ value: Any?) -> CBUUID? {
+    guard let text = value as? String, text.utf8.count == 36,
+          let uuid = UUID(uuidString: text) else { return nil }
+    return CBUUID(nsuuid: uuid)
+  }
+
+  func handle(_ body: [String: Any]) {
+    switch body["op"] as? String {
+    case "close":
+      // Link.close immediately resets to mock mode. Only unsolicited loss emits closed.
+      close()
+    case "scan":
+      close()
+      serviceID = uuid(body["service"])
+      writeID = uuid(body["write"])
+      let notify = body["notify"] as? String ?? ""
+      notifyID = uuid(notify)
+      guard serviceID != nil, writeID != nil, notify.isEmpty || notifyID != nil,
+            body["profile"] as? String != "E" else { return fail("Invalid GATT configuration") }
+      central = CBCentralManager(delegate: self, queue: .main)
+    case "select":
+      guard let central, central.isScanning, selected == nil,
+            let id = body["id"] as? Int, devices.indices.contains(id) else { return }
+      central.stopScan()
+      let device = devices[id]
+      selected = device
+      devices.removeAll()
+      device.delegate = self
+      central.connect(device)
+    #if os(macOS)
+    case "serial":
+      close()
+      guard let path = body["path"] as? String else { return fail("Missing serial port") }
+      do {
+        port = try SerialPort(path: path) { [weak self] data in
+          if let data { self?.receive(data) }
+          else { self?.close(); self?.emit(["type": "closed"]) }
+        }
+        connected()
+      } catch { fail(error.localizedDescription) }
+    #endif
+    case "write":
+      guard ready, let hex = body["hex"] as? String, hex.utf8.count <= 59 else {
+        return fail("Invalid write or disconnected")
+      }
+      let fields = hex.split(separator: " ")
+      let bytes = Data(fields.compactMap { $0.count == 2 ? UInt8($0, radix: 16) : nil })
+      guard (1...20).contains(bytes.count), bytes.count == fields.count else {
+        return fail("Invalid hex frame")
+      }
+      #if os(macOS)
+      if let port {
+        if !port.send(bytes) { fail("Serial write failed") }
+        return
+      }
+      #endif
+      guard let selected, let writer else { return fail("No writable characteristic") }
+      let mode: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
+      guard !waitingForAck, mode == .withResponse || selected.canSendWriteWithoutResponse,
+            bytes.count <= selected.maximumWriteValueLength(for: mode) else {
+        return fail("GATT busy or packet too large")
+      }
+      waitingForAck = mode == .withResponse
+      selected.writeValue(bytes, for: writer, type: mode)
+    default: fail("Unsupported transport operation")
+    }
+  }
+
+  func centralManagerDidUpdateState(_ manager: CBCentralManager) {
+    guard manager === central else { return }
+    switch manager.state {
+    case .poweredOn:
+      if selected == nil { manager.scanForPeripherals(withServices: nil) }
+    case .unknown: break
+    default: fail("Bluetooth unavailable. Check power and permission.")
+    }
+  }
+
+  func centralManager(_ manager: CBCentralManager, didDiscover device: CBPeripheral,
+                      advertisementData: [String: Any], rssi RSSI: NSNumber) {
+    guard manager === central, manager.isScanning, selected == nil,
+          !devices.contains(device), devices.count < 256 else { return }
+    devices.append(device)
+    let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? ""
+    emit(["type": "found", "id": devices.count - 1, "rssi": RSSI, "name": name])
+  }
+
+  func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {
+    guard manager === central, device === selected, let serviceID else { return }
+    device.discoverServices([serviceID])
+  }
+
+  func centralManager(_ manager: CBCentralManager, didFailToConnect device: CBPeripheral, error: Error?) {
+    guard manager === central, device === selected else { return }
+    fail("Bluetooth connection failed")
+  }
+
+  func centralManager(_ manager: CBCentralManager, didDisconnectPeripheral device: CBPeripheral, error: Error?) {
+    guard manager === central, device === selected else { return }
+    close()
+    emit(["type": "closed"])
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+    guard peripheral === selected else { return }
+    guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == serviceID }) else {
+      return fail("Service unavailable")
+    }
+    peripheral.discoverCharacteristics([writeID, notifyID].compactMap { $0 }, for: service)
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+    guard peripheral === selected, service.uuid == serviceID else { return }
+    guard error == nil, let chars = service.characteristics,
+          let tx = chars.first(where: { $0.uuid == writeID }),
+          !tx.properties.intersection([.write, .writeWithoutResponse]).isEmpty else {
+      return fail("Writable characteristic unavailable")
+    }
+    writer = tx
+    guard let notifyID else { return connected() }
+    guard let rx = chars.first(where: { $0.uuid == notifyID }),
+          !rx.properties.intersection([.notify, .indicate]).isEmpty else {
+      return fail("Notification characteristic unavailable")
+    }
+    receiver = rx
+    peripheral.setNotifyValue(true, for: rx)
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                  error: Error?) {
+    guard peripheral === selected, characteristic === receiver else { return }
+    guard error == nil, characteristic.isNotifying else { return fail("Notifications unavailable") }
+    connected()
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+    guard peripheral === selected, characteristic === receiver else { return }
+    guard error == nil, let data = characteristic.value else { return fail("GATT receive failed") }
+    receive(data)
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+    guard peripheral === selected, characteristic === writer else { return }
+    waitingForAck = false
+    if error != nil { fail("GATT write failed") }
+  }
+}
+
+#if os(macOS)
+import Darwin
+
+private final class SerialPort {
+  private let reader: DispatchSourceRead
+
+  init(path: String, onRead: @escaping (Data?) -> Void) throws {
+    guard path.range(of: #"^/dev/(cu|tty)\.[a-zA-Z0-9._-]+\z"#, options: .regularExpression) != nil else {
+      throw CocoaError(.fileReadInvalidFileName)
+    }
+    let fd = open(path, O_RDWR | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    var original = termios()
+    guard tcgetattr(fd, &original) == 0 else {
+      let error = errno
+      Darwin.close(fd)
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(error))
+    }
+    var settings = original
+    cfmakeraw(&settings)
+    settings.c_cflag = tcflag_t(CS8 | CLOCAL | CREAD)
+    guard cfsetspeed(&settings, speed_t(B115200)) == 0, tcsetattr(fd, TCSANOW, &settings) == 0 else {
+      let error = errno
+      Darwin.close(fd)
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(error))
+    }
+    reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+    reader.setEventHandler {
+      var buffer = [UInt8](repeating: 0, count: 1024)
+      let count = Darwin.read(fd, &buffer, buffer.count)
+      if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
+      onRead(count > 0 ? Data(buffer.prefix(count)) : nil)
+    }
+    reader.setCancelHandler {
+      tcsetattr(fd, TCSANOW, &original)
+      Darwin.close(fd)
+    }
+    reader.resume()
+  }
+
+  func send(_ bytes: Data) -> Bool {
+    bytes.withUnsafeBytes { raw in
+      var sent = 0
+      while sent < raw.count {
+        let n = Darwin.write(Int32(reader.handle), raw.baseAddress!.advanced(by: sent), raw.count - sent)
+        if n < 0 && errno == EINTR { continue }
+        guard n > 0 else { return false }
+        sent += n
+      }
+      return true
+    }
+  }
+
+  func close() { reader.cancel() }
+  deinit { close() }
+}
+#endif

@@ -48,3 +48,19 @@ DerivedData/
 .env.*
 pairing_*.json
 devices.local.json
+
+# Generated application resources
+App/web/legal.js
+App/apple/Web/
+App/apple/Generated/
+*.keystore
+*.jks
+*.class
+*.dex
+__pycache__/
+
+App/apple/LumaSync.xcodeproj/project.xcworkspace/
+
+# Rust outputs
+rust/target/
+App/web/engine.js

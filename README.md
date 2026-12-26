@@ -5,35 +5,35 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-A SwiftUI project for controlling flashes and continuous lights over Bluetooth Low Energy (BLE).
+Shared lighting controls for **Windows · Android · iOS · macOS**
 
-## Phase 0 · Specifications and scaffold
+**0.1.0** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
 
-The repository contains design documents and empty module directories. There is no app to build or install yet.
+## Installation
 
-LumaSync follows a clean-room process. Contributors write specifications separately from implementation. LumaFlash, the companion GPL-3.0 firmware tool, is maintained independently.
+- **Windows x64** — Extract the ZIP and run `LumaSync.exe`. Use a current browser that supports Web Bluetooth and Web Serial.
+- **Android 8+** — Download the APK and install it manually on your device.
+- **macOS 14+** — The universal DMG is not notarized by Apple. First verify the download source and compare the DMG’s SHA-256 with the value on the release page. If they match and you trust the source, open the DMG, drag LumaSync to **Applications**, then try opening it. If blocked, go to **System Settings → Privacy & Security** and choose **Open Anyway** for LumaSync only. Keep system-wide security protections enabled.
+- **iOS 17+** — Source only. Generate the assets with `python3 scripts/assets.py` first. Open `App/apple/LumaSync.xcodeproj` in Xcode, select your signing team, then build and run on your device.
+
+## First connection
+
+LumaSync starts in simulator mode. Try the controls without hardware. For a physical bridge, explicitly choose whether CRC-8 covers the leading byte `0xF0` according to your controller’s requirements. [Issue #2](https://github.com/VailElla/LumaSync/issues/2) tracks gaps in the A–E profile specifications. A listed profile does not guarantee device compatibility.
+
+## Architecture
+
+The native CLI and the WebAssembly module share a Rust core. All four platforms use the same offline interface in English and Chinese. Platform adapters handle BLE and serial connections where supported. The Swift package serves only as an independent reference for contract tests.
+
+LumaSync follows a clean-room process. Contributors write specifications separately from implementation. [LumaFlash](https://github.com/VailElla/LumaFlash), the companion GPL-3.0 firmware tool, is maintained independently.
 
 ## Reading guide
 
+- [CLI guide](docs/CLI.md)
+- [Architecture and build instructions](docs/architecture/CROSS-PLATFORM.md)
 - [Lighting and exposure rules](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE profiles and serial bridge frames](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI architecture and data flow](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
 - [Clean-room rules for contributors](AGENTS.md)
 - [Naming and trademark guidelines](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
-
-## Repository layout
-
-| Path | Planned role |
-| --- | --- |
-| `App/` | App entry point and platform targets |
-| `Packages/StrobeCore/` | Domain rules and state models |
-| `Packages/StrobeBLE/` | BLE transport and profile adapters |
-| `Packages/StrobeUI/` | Reusable SwiftUI views and controls |
-| `Packages/StrobeTests/` | Unit tests and frame contract tests |
-| `docs/specs/` | Functional and wire specifications |
-| `docs/architecture/` | Module design and data flow |
-| `docs/compliance/` | Naming and publication checks |
-| `.github/workflows/` | Planned CI checks |
 
 ## License
 

@@ -1,0 +1,77 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup component add rust-docs
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: python3 scripts/check.py
+      - run: python3 scripts/assets.py
+      - run: node --test tests/*.mjs
+      - run: cargo fmt --manifest-path rust/Cargo.toml --check
+      - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - run: swift test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup component add rust-docs
+      - run: python scripts/desktop.py windows
+      - run: python tests/cli.py .build/windows/LumaSync.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows-x64
+          path: .build/windows/LumaSync-Windows-x64.zip
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup component add rust-docs
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" || ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          bash scripts/android.sh
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging .build/android/unsigned.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Android-unsigned
+          path: .build/android/unsigned.apk
+          if-no-files-found: error
+  apple:
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup component add rust-docs
+      - run: swift test
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: bash scripts/apple.sh
+      - run: python3 tests/cli.py .build/darwin/lumasync
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macOS-universal
+          path: .build/darwin/LumaSync-macOS.dmg
+          if-no-files-found: error

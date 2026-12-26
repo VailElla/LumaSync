@@ -5,35 +5,35 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-LumaSync 是一個 SwiftUI 專案，目標是透過低功耗藍牙（BLE）控制閃光燈與持續燈。
+跨平台燈光控制專案，適用平台為 **Windows · Android · iOS · macOS**
 
-## 階段 0 · 規格與專案骨架
+**0.1.0** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
-儲存庫目前包含設計文件與預留的模組目錄，尚無可建置或安裝的應用程式。
+## 安裝
 
-專案採用淨室開發流程，規格撰寫與程式實作分開進行。搭配使用的韌體工具 LumaFlash 採用 GPL-3.0 授權，由獨立專案維護。
+- **Windows x64** — 解壓縮 ZIP，執行 `LumaSync.exe`。請使用支援 Web Bluetooth 和 Web Serial 的新版瀏覽器。
+- **Android 8+** — 下載 APK，在裝置上手動安裝。
+- **macOS 14+** — 通用版 DMG 未經 Apple 公證。請先確認下載來源，並比對 DMG 的 SHA-256 與發行頁面所列的值。確認來源可信且校驗值相符後，開啟 DMG，將 LumaSync 拖入「應用程式」（Applications），再嘗試開啟。如果系統阻擋，請前往「系統設定 → 隱私權與安全性」，僅針對 LumaSync 選擇「強制打開」（Open Anyway）。請勿關閉全系統的安全防護。
+- **iOS 17+** — 僅提供原始碼。 先執行 `python3 scripts/assets.py` 產生資源。用 Xcode 開啟 `App/apple/LumaSync.xcodeproj`，選取自己的簽署團隊，簽署後在裝置上執行。
+
+## 首次連線
+
+預設使用模擬器，無需硬體即可試用。連接實體橋接器時，請依控制器需求明確選擇 CRC-8 校驗範圍是否包含起始位元組 `0xF0`。A–E 設定檔的規格仍有缺漏，詳見 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)。列出設定檔不代表已驗證裝置相容性。
+
+## 架構
+
+原生 CLI 與 WebAssembly 模組共用 Rust 核心。四個平台共用支援中文和英文的離線介面，並依各平台的支援情況透過介接程式連接 BLE 和序列埠。Swift 套件僅供獨立的契約測試參考。
+
+專案採用淨室開發流程，規格撰寫與程式實作分開進行。搭配使用的韌體工具 [LumaFlash](https://github.com/VailElla/LumaFlash) 採用 GPL-3.0 授權，由獨立專案維護。
 
 ## 文件導覽
 
+- [CLI 使用指南](docs/CLI.md)
+- [架構與建置說明](docs/architecture/CROSS-PLATFORM.md)
 - [燈光控制與曝光規則](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE 通訊設定與序列埠橋接訊框格式](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [SwiftUI 架構與資料流](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
 - [貢獻者淨室開發規則](AGENTS.md)
 - [命名與商標指南](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
-
-## 儲存庫結構
-
-| 路徑 | 規劃用途 |
-| --- | --- |
-| `App/` | 應用程式進入點與平台目標 |
-| `Packages/StrobeCore/` | 領域規則與狀態模型 |
-| `Packages/StrobeBLE/` | BLE 傳輸與通訊協定介面卡 |
-| `Packages/StrobeUI/` | 可重用的 SwiftUI 檢視與控制項 |
-| `Packages/StrobeTests/` | 單元測試與訊框格式契約測試 |
-| `docs/specs/` | 功能與通訊協定規格 |
-| `docs/architecture/` | 模組設計與資料流 |
-| `docs/compliance/` | 命名與發布前檢查 |
-| `.github/workflows/` | 規劃中的持續整合檢查 |
 
 ## 授權
 

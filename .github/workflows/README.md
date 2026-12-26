@@ -1,10 +1,5 @@
-# Planned CI Workflows
+# Verification
 
-No executable workflows are enabled yet while `LumaSync` is in Phase 0 (pure-document scaffold).
+Pull requests and main pushes run four jobs. Linux exercises Rust, packaged WebAssembly, Swift and publication checks. Windows tests the CLI and shared studio from the packaged executable. Android builds a local-only unsigned APK without signing secrets. The Apple job builds the source-only iOS target and universal macOS disk image and runs the desktop smoke tests. Release signing for Android remains local.
 
-Planned gates when Swift implementation begins:
-
-1. **Asset & Binary Gate**: Reject forbidden firmware binaries, vendor archives, PDFs, RE databases, and secret files.
-2. **Optional Private Denylist Check**: Run via repository secret (`LOCAL_DENYLIST_TERMS`) without embedding restricted terms in public files.
-3. **License Check**: Verify `Package.resolved` dependencies allow Apache-2.0 distribution (reject GPL/AGPL/SSPL).
-4. **Swift Build & Spec Tests**: Run `swift test` on macOS (and Linux for `StrobeCore` + codec units of `StrobeBLE`).
+See [build and verification commands](../../docs/architecture/CROSS-PLATFORM.md).

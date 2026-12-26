@@ -1,6 +1,6 @@
 # SwiftUI Multi-Platform App Structure Plan (`LumaSync`)
 
-> **Planning Document Only** — No Swift source files exist yet.
+> Historical Apple design. See [the current four-platform plan](CROSS-PLATFORM.md).
 > Target platforms: iOS 17+ / macOS 14+ (shared Swift Package core).
 
 ---
