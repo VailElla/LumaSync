@@ -1,44 +1,40 @@
-# LumaSync
+<h1 align="center">LumaSync</h1>
 
-> **Repository**: `VailElla/LumaSync` (Apache-2.0 clean-room lighting control app; companion to GPL-3.0 firmware tool repository `VailElla/LumaFlash`).
+<p align="center">
+<strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a><br>
+<a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
+</p>
 
-Independent, clean-room, Apache-2.0 SwiftUI lighting control application scaffold built on a strict **specification-and-implementation separation** architecture.
+A SwiftUI project for controlling flashes and continuous lights over Bluetooth Low Energy (BLE).
 
-## Current Status
+## Phase 0 · Specifications and scaffold
 
-**Phase 0 — Scaffold & Pure-Document Specification Only**
+The repository contains design documents and empty module directories. There is no app to build or install yet.
 
-- No business implementation code has been written yet.
-- No GitHub repository has been created yet.
-- All protocol descriptions and business rules live as clean-room Markdown specifications under `docs/`.
+LumaSync follows a clean-room process. Contributors write specifications separately from implementation. LumaFlash, the companion GPL-3.0 firmware tool, is maintained independently.
 
-## Documents
+## Reading guide
 
-- [AGENTS.md](AGENTS.md) — Clean-room isolation rules and license boundaries (mandatory for contributors and AI agents)
-- [LEGAL.md](LEGAL.md) — Trademark neutrality, content boundaries, and rights-holder notice channel
-- [NOTICE](NOTICE) — Apache-2.0 attribution and clean-room provenance notice
-- [docs/specs/BUSINESS-RULES-SPEC.md](docs/specs/BUSINESS-RULES-SPEC.md) — Distilled lighting control & exposure business rules
-- [docs/specs/BLE-TRANSPORT-SPEC.md](docs/specs/BLE-TRANSPORT-SPEC.md) — Clean-room BLE & bridge framing specification
-- [docs/architecture/SWIFTUI-APP-STRUCTURE.md](docs/architecture/SWIFTUI-APP-STRUCTURE.md) — Planned SwiftUI & Swift Package layout
-- [docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md) — Vendor-neutral naming and outbound compliance rules
+- [Lighting and exposure rules](docs/specs/BUSINESS-RULES-SPEC.md)
+- [BLE profiles and serial bridge frames](docs/specs/BLE-TRANSPORT-SPEC.md)
+- [SwiftUI architecture and data flow](docs/architecture/SWIFTUI-APP-STRUCTURE.md)
+- [Clean-room rules for contributors](AGENTS.md)
+- [Naming and trademark guidelines](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
 
-## Directory Layout
+## Repository layout
 
-```text
-LumaSync/
-├── App/                       # App entry & platform targets (placeholder)
-├── Packages/
-│   ├── StrobeCore/            # Pure domain rules & state models (placeholder)
-│   ├── StrobeBLE/             # BLE transport & profile adapters (placeholder)
-│   ├── StrobeUI/              # Reusable SwiftUI views & controls (placeholder)
-│   └── StrobeTests/           # Spec-driven unit & frame contract tests (placeholder)
-├── docs/
-│   ├── specs/                 # Pure-document functional & wire specs
-│   ├── architecture/          # Module & data-flow plan
-│   └── compliance/            # Trademark-free naming & gate checklist
-└── .github/workflows/         # Planned CI gates
-```
+| Path | Planned role |
+| --- | --- |
+| `App/` | App entry point and platform targets |
+| `Packages/StrobeCore/` | Domain rules and state models |
+| `Packages/StrobeBLE/` | BLE transport and profile adapters |
+| `Packages/StrobeUI/` | Reusable SwiftUI views and controls |
+| `Packages/StrobeTests/` | Unit tests and frame contract tests |
+| `docs/specs/` | Functional and wire specifications |
+| `docs/architecture/` | Module design and data flow |
+| `docs/compliance/` | Naming and publication checks |
+| `.github/workflows/` | Planned CI checks |
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) and [LEGAL.md](LEGAL.md).
+[Apache-2.0](LICENSE) · [Attribution and provenance (NOTICE)](NOTICE) · [Legal notice and rights holder contact (LEGAL.md)](LEGAL.md)
