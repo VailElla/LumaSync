@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: Apache-2.0
+// Run the actual packaged HTML, WebAssembly and event handlers. Only the native
+// radio is replaced, so the fixture cannot send a command to nearby hardware.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+let browser;
+before(async () => {
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+});
+after(async () => browser?.close());
+
+const first = "F0BE080102010A01282B048B";
+const second = "F0BE080102020A01342A023A";
+const off = "F0BE080102030A000541016C";
+
+async function studio(t) {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    locale: "zh-CN",
+  });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => {
+    window.writes = [];
+    window.AndroidBridge = {
+      postMessage(text) {
+        const { op, channel, hex } = JSON.parse(text);
+        const emit = (data) =>
+          queueMicrotask(() => lumaEvent({ ...data, channel }));
+        if (op === "scan")
+          emit({
+            type: "found",
+            id: 0,
+            name: channel === "light" ? "Desk" : "Panel",
+          });
+        if (op === "select")
+          emit({ type: "ready", detected: channel === "light" });
+        if (op === "write") writes.push({ channel, hex });
+      },
+    };
+  });
+  await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
+  const control = (id) => page.locator('[data-action="' + id + '"]').first();
+  const click = (id) => control(id).click();
+  const emit = (channel, hex) =>
+    page.evaluate(
+      ({ channel, hex }) => lumaEvent({ type: "data", channel, hex }),
+      { channel, hex },
+    );
+  const status = async () =>
+    emit(
+      "light",
+      await page.evaluate(() => {
+        const codec = new Wire.SerialBridgeV1("include");
+        return Wire.hex(
+          codec.encode(185, [2, 7, 64, 0, 0, 0, 0, 0, 0, 10, 0, 1]),
+        );
+      }),
+    );
+  const writes = () =>
+    page.evaluate(() =>
+      window.writes.map((write) => {
+        if (write.channel !== "light") throw Error("Unexpected panel write");
+        return Wire.parse(write.hex);
+      }),
+    );
+  const query = async () => {
+    await click("query");
+    assert.deepEqual((await writes())[0], [240, 182, 1, 0, 216]);
+    await status();
+    await control("adjust").waitFor();
+  };
+  const handheld = async () => {
+    await click("handheld");
+    await click("panel-scan");
+    await click("pick-0");
+    await control("follow").waitFor();
+  };
+  await click("discover");
+  await click("choose-0");
+  await control("query").waitFor();
+  return { page, click, control, emit, writes, status, query, handheld };
+}
+
+test("unsolicited telemetry cannot open controls before an explicit status query", async (t) => {
+  const ui = await studio(t);
+  await ui.status();
+  assert.equal(await ui.control("adjust").count(), 0);
+  assert.deepEqual(await ui.writes(), []);
+  await ui.query();
+  await ui.click("adjust");
+  assert.equal(await ui.control("light").count(), 1);
+});
+
+test("the first output change survives navigation, manual send and dial forwarding", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.page.locator("#panel details summary").first().click();
+  const gid = ui.page.locator("#l-gid");
+  assert.equal(await gid.inputValue(), "10");
+  await gid.fill("11");
+  await ui.click("devices");
+  await ui.click("adjust");
+  assert.equal(await gid.inputValue(), "11");
+  await ui.click("light");
+  assert.deepEqual((await ui.writes())[1].slice(3, 5), [64, 11]);
+  await ui.emit("light", "F0B1");
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.emit("panel", first);
+  assert.deepEqual((await ui.writes())[2].slice(3, 5), [64, 11]);
+});
+
+test("starting a link discards a partial event received before confirmation", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.emit("panel", first.slice(0, 12));
+  await ui.click("follow");
+  await ui.emit("panel", first.slice(12));
+  assert.equal((await ui.writes()).length, 1);
+  await ui.emit("panel", second);
+  assert.equal((await ui.writes())[1][6], 52);
+});
+
+test("dial changes during a pending manual command coalesce and leave following on", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.click("back");
+  await ui.click("adjust");
+  await ui.click("light");
+  await ui.emit("panel", first);
+  await ui.emit("panel", second);
+  assert.equal((await ui.writes()).length, 2);
+  await ui.emit("light", "F0B1");
+  await ui.page.waitForFunction(() => writes.length === 3);
+  assert.equal((await ui.writes())[2][6], 52);
+  await ui.emit("light", "F0B1");
+  await ui.emit("panel", off);
+  assert.equal((await ui.writes())[3][5], 0);
+});
+
+test("disconnect drops a dial change queued while another command waits", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.click("back");
+  await ui.click("adjust");
+  await ui.click("light");
+  await ui.emit("panel", first);
+  await ui.page.evaluate(() => lumaEvent({ channel: "panel", type: "closed" }));
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes()).length, 2);
+});
+
+test("changing the displayed group to zero invalidates an automatic binding to group A", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.click("back");
+  await ui.click("adjust");
+  await ui.page.locator("#panel details summary").first().click();
+  const gid = ui.page.locator("#l-gid");
+  assert.equal(await gid.inputValue(), "10");
+  await gid.fill("0");
+  await gid.press("Tab");
+  await ui.emit("panel", first);
+  assert.equal((await ui.writes()).length, 1);
+  await ui.click("light");
+  assert.equal((await ui.writes())[1][4], 0);
+});
+
+test("a status fragment from before a query cannot complete the handshake", async (t) => {
+  const ui = await studio(t);
+  const hex = await ui.page.evaluate(() =>
+    Wire.hex(
+      new Wire.SerialBridgeV1("include").encode(
+        185,
+        [2, 7, 64, 0, 0, 0, 0, 0, 0, 10, 0, 1],
+      ),
+    ).replaceAll(" ", ""),
+  );
+  await ui.emit("light", hex.slice(0, 12));
+  await ui.click("query");
+  await ui.emit("light", hex.slice(12));
+  assert.equal(await ui.control("adjust").count(), 0);
+  await ui.status();
+  await ui.control("adjust").waitFor();
+});
+
+test("repeating a complete event from before linking never triggers a write", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.emit("panel", first);
+  await ui.click("follow");
+  await ui.emit("panel", first);
+  assert.equal((await ui.writes()).length, 1);
+  await ui.emit("panel", second);
+  assert.equal((await ui.writes())[1][6], 52);
+});
+
+test("phone, tablet and split-view layouts keep controls reachable in both orientations", async () => {
+  const failures = [];
+  const dims = [
+    [320, 568],
+    [375, 667],
+    [375, 812],
+    [390, 844],
+    [393, 852],
+    [402, 874],
+    [414, 896],
+    [430, 932],
+    [440, 956],
+    [744, 1133],
+    [768, 1024],
+    [810, 1080],
+    [820, 1180],
+    [834, 1194],
+    [834, 1210],
+    [1024, 1366],
+    [1032, 1376],
+    [507, 1112],
+    [360, 780],
+    [412, 915],
+  ];
+
+  for (const lang of ["zh-CN", "en-US"]) {
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      locale: lang,
+      hasTouch: true,
+      isMobile: true,
+    });
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", (e) => failures.push([lang, e.message]));
+    await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
+    await page.locator("[data-action=discover]").waitFor();
+    for (const [w, h] of dims) {
+      for (const [width, height] of [
+        [w, h],
+        [h, w],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const run = await page.evaluate(
+          async ({ width, height }) => {
+            const main = document.querySelector("main");
+            const nav = document.querySelector("nav");
+            const click = (id) =>
+              document.querySelector('[data-action="' + id + '"]').click();
+            const reports = {};
+            const visible = (q) =>
+              [...document.querySelectorAll(q)].filter(
+                (el) => el.offsetHeight > 0 && el.getClientRects().length,
+              );
+            const test = (key) => {
+              const issues = [];
+              const a = main.getBoundingClientRect(),
+                b = nav.getBoundingClientRect();
+              if (
+                Math.abs(innerWidth - width) > 2 ||
+                Math.abs(innerHeight - height) > 2
+              )
+                issues.push("bad viewport " + innerWidth + "x" + innerHeight);
+              if (
+                main.scrollWidth > main.clientWidth + 1 ||
+                document.body.scrollWidth > innerWidth + 1
+              )
+                issues.push("overflow");
+              if (
+                b.right > innerWidth + 1 ||
+                b.bottom > innerHeight + 1 ||
+                b.left < -1 ||
+                b.top < -1 ||
+                (b.top < a.bottom - 1 && b.right > a.left + 1)
+              )
+                issues.push("nav overlap");
+              for (const el of visible(
+                "button,summary,select,input,label,h1,h2,p,small",
+              )) {
+                const r = el.getBoundingClientRect();
+                const id =
+                  el.id ||
+                  el.dataset.action ||
+                  el.innerText?.slice(0, 16) ||
+                  el.tagName;
+                if (r.left < -1 || r.right > width + 1)
+                  issues.push("edge " + id + " " + r.left + "-" + r.right);
+                if (
+                  el.matches(
+                    "button,summary,select,input[type=range],input[type=text],input[type=number],label:has(input[type=checkbox])",
+                  ) &&
+                  r.height < 43.9
+                )
+                  issues.push("short " + id + " " + r.height);
+                if (
+                  el.matches("button,summary,label,h1,h2,p,small") &&
+                  el.scrollWidth > el.clientWidth + 2 &&
+                  el.clientWidth
+                )
+                  issues.push("clipped " + id);
+              }
+              if (key === "home" && width < 540 && height >= 640) {
+                const last = document
+                  .querySelector("[data-action=handheld]")
+                  .getBoundingClientRect();
+                if (last.bottom > a.bottom + 1)
+                  issues.push("handheld off initial viewport");
+              }
+              main.scrollTop = main.scrollHeight;
+              const last = visible(
+                "main button,main details summary,main input",
+              ).at(-1);
+              if (last && last.getBoundingClientRect().bottom > a.bottom + 1)
+                issues.push("cannot reach final control");
+              main.scrollTop = 0;
+              reports[key] = issues;
+            };
+            click("devices");
+            test("home");
+            click("setup");
+            test("setup");
+            document.getElementById("manual").open = true;
+            test("manual");
+            click("back");
+            click("handheld");
+            test("panel");
+            click("back");
+            click("lights");
+            if (document.querySelector("[data-action=enable]")) click("enable");
+            test("lights");
+            for (const e of document.querySelectorAll("main details"))
+              e.open = true;
+            test("lights-advanced");
+            click("timeline");
+            if (!document.querySelector(".timeline")) click("save-step");
+            test("sequence");
+            click("scenes");
+            test("scenes");
+            click("settings");
+            test("settings");
+            click("devices");
+            return reports;
+          },
+          { width, height },
+        );
+        for (const [key, errors] of Object.entries(run))
+          if (errors.length) failures.push([lang, width, height, key, errors]);
+      }
+    }
+    await page.close();
+  }
+  assert.deepEqual(failures, []);
+});

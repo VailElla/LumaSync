@@ -54,9 +54,14 @@ rustup component add rust-docs
 python3 scripts/assets.py
 cargo test --manifest-path rust/Cargo.toml --locked
 node --test tests/web.mjs
+# Optional integration checks with an installed Chrome browser.
+npm install --prefix .build/browser --no-save --ignore-scripts --no-package-lock --no-audit playwright-core@1.66.1
+NODE_PATH="$PWD/.build/browser/node_modules" node --test tests/browser/*.mjs
 swift test
 python3 scripts/check.py
 ```
+
+The optional browser tests use Playwright Core 1.66.1 (Apache-2.0, no runtime dependencies) as a test-only driver. The driver is excluded from app packages. Only the native radio interface is substituted. The browser uses the packaged HTML, event handlers and Rust module.
 
 The asset step generates `App/web/engine.js` and `App/web/legal.js`. On macOS this step also generates the Xcode app icon catalog in `App/apple/Generated/Assets.xcassets`. Repeat after changing the Rust library, artwork or license notices. Generated files stay local. The build checks the Cargo license allowlist and bundles attribution. The locked dependencies are available under MIT or Apache-2.0 terms, with the Unicode data notice included. No third-party app framework is required.
 

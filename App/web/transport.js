@@ -123,7 +123,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     receive(bytes) {
       if (!this.bridge) return;
       for (const r of this.stream.push(bytes)) {
-        if (r.cmd === 185 && r.info) this.status = r.info;
         this.pending?.accept(r);
         this.onEvent({ type: "rx", result: r });
       }
@@ -133,22 +132,30 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     request(frame, timeout = 3000, written) {
       if (!this.bridge || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
+      // An unsolicited or partially buffered B9 cannot complete a fresh query.
+      const query = frame[1] === 182;
+      if (query) this.stream.queue.length = 0;
       return new Promise((resolve, reject) => {
+        let settle;
+        const done = new Promise((resume) => {
+          settle = resume;
+        });
         const finish = (callback, value) => {
           if (this.pending !== request) return;
           this.pending = null;
           clearTimeout(timer);
           callback(value);
+          settle(callback === resolve);
         };
         const request = (this.pending = {
+          done,
           fail: (error) => finish(reject, error),
           accept: (reply) => {
-            if (
-              frame[1] === 182
-                ? reply.cmd === 185 && reply.info
-                : reply.ack && reply.cmd === frame[1]
-            )
-              finish(resolve, reply);
+            if (query) {
+              if (reply.cmd !== 185 || !reply.info) return;
+              this.status = reply.info;
+            } else if (!reply.ack || reply.cmd !== frame[1]) return;
+            finish(resolve, reply);
           },
         });
         const timer = setTimeout(

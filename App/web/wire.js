@@ -106,8 +106,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     reset(group) {
       this.group = group;
-      this.queue = [];
+      this.discardPartial();
       this.previous = null;
+    }
+    discardPartial() {
+      this.queue = [];
     }
     push(bytes) {
       const events = [];

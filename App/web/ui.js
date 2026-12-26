@@ -388,6 +388,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   function stopFollowing() {
     pending = binding = lastPanel = null;
     input.reset(panel.ready ? panelGroup : undefined);
+    const hint = document.querySelector('[data-action="handheld"] small');
+    if (hint) hint.textContent = panelSummary();
   }
   function onPanel(event) {
     if (event.type === "input") {
@@ -417,12 +419,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (page === "devices") render();
   }
   async function forward() {
-    if (activeWrite || !pending || !binding) return;
-    const current = binding,
-      value = pending;
-    pending = null;
+    if (activeWrite || busy || !pending || !binding) return;
+    const current = binding;
     activeWrite = current;
     try {
+      // Coalesce dial updates while a desktop or manual command owns the ACK.
+      // Never deliver them across a disconnect, rebind or failed command.
+      while (link.pending) {
+        const acknowledged = await link.pending.done;
+        if (current !== binding) return;
+        if (!acknowledged) {
+          pending = null;
+          return;
+        }
+      }
+      const value = pending;
+      pending = null;
       const fields = {
         ...current.output,
         on: value.on,
@@ -457,18 +469,21 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (pending) forward();
     }
   }
+  function panelSummary() {
+    return binding
+      ? t("Following group ", "正在跟随 ") +
+          groupLabels[panelGroup] +
+          t("", " 组")
+      : panel.ready
+        ? t("Input connected", "主控已连接")
+        : t("Adjust the light with a dial", "用主控旋钮调灯");
+  }
   function panelOption() {
     return option(
       "handheld",
       "lights",
       t("Link a handheld controller", "手持主控联动"),
-      binding
-        ? t("Following group ", "正在跟随 ") +
-            groupLabels[panelGroup] +
-            t("", " 组")
-        : panel.ready
-          ? t("Input connected", "主控已连接")
-          : t("Adjust the light with a dial", "用主控旋钮调灯"),
+      panelSummary(),
     );
   }
   function panelScreen() {
@@ -578,6 +593,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (binding) stopFollowing();
       else if (panel.ready && link.output) {
         const { mask, gid, mode } = displayedLight();
+        input.discardPartial();
+        lastPanel = pending = null;
         binding = { codec: link.codec, output: { mask, gid, mode } };
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
@@ -1094,10 +1111,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     };
   }
   function editLight(key, value) {
-    if (["mask", "gid", "mode"].includes(key)) {
-      if (state.light[key] !== value) stopFollowing();
-    }
-    state.light = { ...displayedLight(), [key]: value };
+    const displayed = displayedLight();
+    // The automatic address may differ from the unedited studio defaults.
+    if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value)
+      stopFollowing();
+    state.light = { ...displayed, [key]: value };
     preferGroupA = false;
     status("");
     save();
@@ -1493,6 +1511,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   document.addEventListener("input", ({ target: el }) => {
     const [prefix, key] = el.id.split("-");
+    if (
+      prefix === "l" &&
+      binding &&
+      ["mask", "gid", "mode"].includes(key) &&
+      Number(el.value) !== binding.output[key]
+    )
+      stopFollowing();
     if (el.type === "range") {
       $("out-" + el.id).textContent = displayValue(el.id, el.value);
       if (prefix === "l") editLight(key, Number(el.value));
@@ -1632,10 +1657,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }
       } catch (error) {
         const message = explain(error);
-        if (link.codec === current) status(message);
+        if (link.codec === current) {
+          pending = null;
+          status(message);
+        }
         throw error;
       } finally {
         busy = false;
+        if (pending) forward();
         if (page === "devices" && link.bridge && link.status) render();
       }
     };
