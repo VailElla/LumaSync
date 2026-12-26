@@ -1170,8 +1170,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ])
         st[key] = read("st-" + key);
       const i = stepIndex < 0 ? state.steps.length : stepIndex;
-      c.step(st, i);
-      state.steps[i] = st;
+      state = Luma.withStep(state, i, st);
       stepIndex = i;
     } else if (id === "remove-step")
       return ask(t("Remove step ", "移除步骤 ") + (stepIndex + 1) + "?", () => {

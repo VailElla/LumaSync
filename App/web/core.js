@@ -54,6 +54,13 @@ globalThis.lumaReady = (async () => {
       rust("target", { group, settings, limits });
     const restore = (state = {}) => rust("normalize", { state });
     const applyLimits = (state) => Object.assign(state, restore(state));
+    function withStep(state, index, values) {
+      // Keep the same representation as the native desktop session. An echo
+      // of our save must not invalidate a subsequent scene confirmation.
+      const steps = state.steps.slice();
+      steps[index] = { ...(steps[index] || state.light), ...values };
+      return restore({ ...state, steps });
+    }
     function snapshot({ groups, light, active, steps }) {
       return JSON.parse(JSON.stringify({ groups, light, active, steps }));
     }
@@ -92,6 +99,7 @@ globalThis.lumaReady = (async () => {
       bounds,
       target,
       applyLimits,
+      withStep,
       restore,
       snapshot,
       Presets,

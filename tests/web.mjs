@@ -68,6 +68,22 @@ test("upgrades, per-receiver bounds and preset confirmation", () => {
   assert.deepEqual(s.scenes, []);
 });
 
+test("desktop step echoes preserve pending scenes and the original light state", () => {
+  const original = Luma.restore({ light: { on: true, dim: 70 } });
+  const values = { fade: true, wait: false, ms: 500, dim: 32 };
+  const edited = Luma.withStep(original, 0, values);
+  assert.equal(original.steps.length, 0);
+  assert.equal(edited.steps[0].on, true);
+  const preset = new Luma.Presets();
+  preset.request("Studio", "save", edited);
+  const echo = Luma.restore(edited);
+  assert.equal(JSON.stringify(edited), JSON.stringify(echo));
+  assert(preset.confirm(echo));
+  assert.equal(echo.scenes[0].steps[0].dim, 32);
+  assert.throws(() => Luma.withStep(edited, 0, { ms: 7 }));
+  assert.equal(edited.steps[0].ms, 500);
+});
+
 test("serial stream resynchronizes through noise, fragmented ACK, corrupt and valid frames", () => {
   for (const scope of ["include", "exclude"]) {
     const codec = new Wire.SerialBridgeV1(scope),
