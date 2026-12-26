@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out="$PWD/.build/darwin"
+project=App/apple/LumaSync.xcodeproj
+python3 scripts/desktop.py darwin
+xcodebuild -quiet -project "$project" -scheme LumaSync -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath "$out/device" \
+  CODE_SIGNING_ALLOWED=NO build
+xcodebuild -quiet -project "$project" -scheme LumaSync -configuration Release \
+  -destination 'generic/platform=macOS' -derivedDataPath "$out/mac" \
+  ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+stage=$(mktemp -d "$out/package.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+app="$stage/LumaSync.app"
+ditto "$out/mac/Build/Products/Release/LumaSync.app" "$app"
+mkdir -p "$app/Contents/Helpers"
+cp "$out/lumasync" "$app/Contents/Helpers/lumasync"
+cp "$out/THIRD-PARTY.txt" "$app/Contents/Resources/"
+python3 scripts/icon.py "$out/AppIcon.iconset"
+iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$out/AppIcon.iconset"
+plutil -replace CFBundleIconFile -string AppIcon "$app/Contents/Info.plist"
+lipo "$app/Contents/MacOS/LumaSync" -verify_arch arm64 x86_64
+lipo "$app/Contents/Helpers/lumasync" -verify_arch arm64 x86_64
+codesign --force --sign - "$app/Contents/Helpers/lumasync"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+"$app/Contents/MacOS/LumaSync" --json version
+ln -s /Applications "$stage/Applications"
+cp LICENSE NOTICE LEGAL.md "$stage/"
+hdiutil create -quiet -ov -volname LumaSync -srcfolder "$stage" -format UDZO "$out/LumaSync-macOS.dmg"
+hdiutil verify -quiet "$out/LumaSync-macOS.dmg"

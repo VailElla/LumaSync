@@ -37,7 +37,7 @@ public struct SerialBridgeV1 {
   public init(scope: Scope) { self.scope = scope }
   private static let lengths: [UInt8: ClosedRange<Int>] = [
     0xB0: 2...4, 0xB1: 6...6, 0xB2: 6...6, 0xB3: 12...14, 0xB4: 1...4,
-    0xB5: 7...8, 0xB6: 0...1, 0xB8: 9...9, 0xB9: 12...12, 0xBA: 12...14,
+    0xB5: 7...8, 0xB6: 0...1, 0xB8: 9...9, 0xB9: 12...12, 0xBA: 12...12,
   ]
   private func checksum(_ bytes: [UInt8]) -> UInt8 {
     CrcAlgorithms.maxim(scope == .includeSync ? bytes : Array(bytes.dropFirst()))

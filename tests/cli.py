@@ -1,0 +1,145 @@
+"""Exercise the installed executable as an agent would. No hardware or user state."""
+import json
+from concurrent.futures import ThreadPoolExecutor
+import pathlib
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+def verify(exe):
+    with tempfile.TemporaryDirectory() as tmp:
+        state = str(pathlib.Path(tmp) / "session.json")
+        count = 0
+        def call(*args, fail=False):
+            nonlocal count
+            result = subprocess.run([exe, "--json", "--state", state, *args],
+                                    capture_output=True, timeout=10, encoding="utf-8")
+            count += 1
+            assert result.returncode == (2 if fail else 0), (args, result)
+            assert not result.stderr, result.stderr
+            data = json.loads(result.stdout)
+            assert data["ok"] == (not fail), (args, data)
+            return data.get("result")
+        assert call("version") == "0.1.0"
+        assert call("devices")[0]["id"] == "mock"
+        settings = call("status")["settings"]
+        assert settings["modeling"] and not settings["overdrive"] and not settings["low"]
+        assert settings["ttl"] == "standard"
+        call("dim", "5", fail=True)
+        call("settings", "low=on", "overdrive=on", "continuous=on", "ttl=directEV")
+        assert call("group", "A", "manual=100")["manual"] == 100
+        assert call("group", "B", "manual=-9", "enabled=off")["manual"] == -9
+        call("settings", "low=off", "overdrive=off")
+        assert call("group", "A")["manual"] == 80
+        b = call("group", "B")
+        assert b["manual"] == 0 and not b["enabled"]
+        call("group", "1", fail=True)
+        assert call("shot", "A", "standard=22", "direct=3", "fec=-100")["energy"] == 0
+        assert call("shot", "A", "direct=240", "fec=16")["energy"] == 255
+        assert call("shot", "A", "direct=160", "fec=16", "applied=on")["energy"] == 160
+        assert call("shot", "A")["path"] == "none"
+        call("shot", "A", "phase=preflash", "direct=192")
+        call("shot", "A", "phase=cancel", "direct=192")
+        assert call("tcm", "A")["manual"] == 40
+        call("tcm", "B", fail=True)
+        call("settings", "standardOnly=on")
+        assert call("shot", "B", "standard=152", "direct=0")["path"] == "standard"
+        for scope in ["include", "exclude"]:
+            flags = ["--scope", scope]
+            frame = call(*flags, "frame", "encode", "B1", "010001281E00")["frame"]
+            assert call(*flags, "frame", "decode", frame)["payload"] == "010001281E00"
+            assert call(*flags, "frame", "loop", frame)["frame"] == "F0B1"
+            call(*flags, "frame", "decode", frame[:-2]+"FF", fail=True)
+            call(*flags, "frame", "encode", "BA", "00"*13, fail=True)
+        call("serial", "COM1", "F0B1", fail=True)
+        assert call("light", "on=on", "mask=2", "gid=4")["rx"]["ack"]
+        call("dim", "40")
+        call("cct", "50")
+        assert call("mock", "status")["light"] == "020401283200"
+        call("hsi", "hue=256", "sat=80")
+        assert call("fx", "fx=3", "variant=8")["rx"]["frame"] == "F0B2"
+        assert call("mock", "status")["color"] == "000150030800"
+        call("timeline", "add", "ms=7", fail=True)
+        assert call("timeline", "add", "ms=500", "fade=on")["rx"]["frame"] == "F0B3"
+        call("timeline", "play")
+        assert call("mock", "query")["rx"]["payload"][8:10] == "01"
+        call("timeline", "pause")
+        call("timeline", "stop")
+        first = call("preset", "save", "Look 1")
+        second = call("preset", "save", "Look 1")
+        call("preset", "confirm", first["token"], fail=True)
+        assert not call("preset", "list")
+        call("preset", "confirm", second["token"])
+        call("timeline", "remove", "0")
+        call("dim", "60")
+        assert call("preset", "load", "Look 1")["light"]["dim"] == 40
+        assert len(call("timeline", "list")) == 1
+        call("preset", "delete", "Look 1")
+        call("preset", "cancel")
+        assert "Look 1" in call("preset", "list")
+        token = call("preset", "delete", "Look 1")["token"]
+        call("preset", "confirm", token)
+        assert not call("preset", "list")
+        call("dim", "256", fail=True)
+        assert call("status")["light"]["dim"] == 40
+        assert call("mock", "reset", "confirm")["settings"] == settings
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            def change(i):
+                return call("group", "ABCDEF"[i], "manual="+str(15+i))
+            assert [v["manual"] for v in pool.map(change, range(6))] == list(range(15,21))
+        assert [call("status")["groups"][k]["manual"] for k in "ABCDEF"] == list(range(15,21))
+        call("--live", "bridge", "query", fail=True)
+        call("profile", "C", "010203")
+        call("profile", "Legacy", "010203", fail=True)
+        for index in range(16):
+            if index==0:
+                call("settings","continuous=on")
+            call("timeline", "add", "ms=5")
+        call("timeline", "add", "ms=5", fail=True)
+        call("mock","reset","confirm")
+        server = subprocess.Popen([exe, "--json", "--state", state, "serve"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            url = json.loads(server.stdout.readline())["result"]["url"]
+            assert url == "http://127.0.0.1:43167/"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for page in ["", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
+                with opener.open(url+page, timeout=4) as resp:
+                    assert resp.status == 200 and len(resp.read()) > 300, page
+            def ui(**body):
+                req = urllib.request.Request(url+"session",json.dumps(body).encode(),
+                    {"Origin":url.rstrip("/"),"X-LumaSync":"1","Content-Type":"application/json"})
+                with opener.open(req,timeout=5) as resp:
+                    return json.load(resp)
+            current = ui()["result"]
+            call("group", "B", "manual=10")
+            edit = {"path":["groups","A","manual"],"before":30,"after":22}
+            snap = ui(since=current["revision"],changes=[edit])["result"]
+            assert snap["state"]["groups"]["B"]["manual"] == 10
+            assert call("group","A")["manual"] == 22
+            call("group","A","manual=42")
+            rejected = ui(changes=[edit])
+            assert not rejected["ok"] and "Conflict" in rejected["error"]
+            assert call("group","A")["manual"] == 42
+            # A synthetic UI claims the connection. No physical port is opened.
+            link = {"owner":"12"*16,"scope":"exclude"}
+            assert ui(**link)["ok"]
+            queued = call("--live","bridge","query")
+            assert queued["status"] == "queued"
+            delivery = ui(**link)["result"]["delivery"]
+            assert delivery["id"] == queued["id"]
+            assert ui(**link)["result"]["delivery"] is None
+            reply = call("--scope","exclude","frame","loop",delivery["tx"])
+            receipt={"status":"acknowledged","response":reply["frame"],"id":delivery["id"]}
+            assert ui(**link, receipt=receipt)["ok"]
+            assert call("bridge","status")["last"]["status"] == "acknowledged"
+            assert ui(**link,release=True)["ok"]
+            assert not call("bridge","status")["ready"]
+            print(json.dumps({"checks":count,"mock":"passed","cli":"passed",
+                              "desktop":"concurrency, conflict, shared device, telemetry and assets passed"}))
+        finally:
+            server.terminate()
+            server.wait(timeout=5)
+
+if __name__ == "__main__":
+    verify(str(pathlib.Path(sys.argv[1]).resolve()))

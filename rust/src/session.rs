@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Serialize CLI and UI transactions across processes. Lock a stable sibling,
+//! then replace only the state file so a terminated writer cannot truncate it.
+use lumasync::{domain::*, from, value, wire::*, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{hash_map::RandomState, BTreeMap},
+    fs::{self, File, OpenOptions},
+    hash::BuildHasher,
+    io::Write,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+pub fn token() -> String {
+    format!(
+        "{:016x}{:016x}",
+        RandomState::new().hash_one(now()),
+        RandomState::new().hash_one(std::process::id())
+    )
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Pending {
+    pub name: String,
+    pub action: String,
+    pub token: String,
+    pub scene: Option<Scene>,
+}
+#[derive(Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Session {
+    pub revision: u64,
+    pub studio: Studio,
+    pub history: BTreeMap<String, u8>,
+    pub mock: Simulator,
+    pub pending: Option<Pending>,
+    bridge: Option<Bridge>,
+    delivery: Option<Delivery>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Bridge {
+    owner: String,
+    scope: Scope,
+    updated: u64,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Delivery {
+    owner: String,
+    id: String,
+    created: u64,
+    frame: String,
+    status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response: Option<String>,
+}
+impl Delivery {
+    fn report(&self) -> Value {
+        json!({"id":self.id,"status":self.status,"tx":self.frame,"response":self.response})
+    }
+    fn active(&self) -> bool {
+        matches!(self.status.as_str(), "queued" | "dispatched" | "written")
+    }
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    path: Vec<String>,
+    before: Value,
+    after: Value,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    id: String,
+    status: String,
+    response: Option<String>,
+}
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct UiRequest {
+    since: Option<u64>,
+    changes: Vec<Edit>,
+    simulate: Vec<String>,
+    owner: Option<String>,
+    scope: Option<Scope>,
+    receipt: Option<Receipt>,
+    release: bool,
+}
+impl Session {
+    fn expire(&mut self) {
+        let time = now();
+        if self
+            .bridge
+            .as_ref()
+            .is_some_and(|b| time.abs_diff(b.updated) > 4000)
+        {
+            self.bridge = None;
+        }
+        if let Some(d) = &mut self.delivery {
+            if d.active() && (time.abs_diff(d.created) > 8000 || self.bridge.is_none()) {
+                d.status = if d.status == "queued" {
+                    "expired"
+                } else {
+                    "unknown"
+                }
+                .into();
+            }
+        }
+    }
+    pub fn bridge_status(&self) -> Value {
+        json!({"ready":self.bridge.is_some(),"scope":self.bridge.as_ref().map(|b|b.scope),"last":self.delivery.as_ref().map(Delivery::report)})
+    }
+    pub fn connected_scope(&self) -> Option<Scope> {
+        self.bridge.as_ref().map(|b| b.scope)
+    }
+    pub fn queue(&mut self, scope: Scope, frame: &[u8]) -> Result<Value> {
+        scope.host(frame)?;
+        let b = self
+            .bridge
+            .as_ref()
+            .ok_or("No active shared bridge. Allow desktop control in Devices first.")?;
+        if b.scope != scope {
+            return Err("CRC scope differs from connected bridge".into());
+        }
+        if self.delivery.as_ref().is_some_and(Delivery::active) {
+            return Err("A previous bridge request is still pending".into());
+        }
+        let d = Delivery {
+            owner: b.owner.clone(),
+            id: token(),
+            created: now(),
+            frame: hex(frame),
+            status: "queued".into(),
+            response: None,
+        };
+        let result = d.report();
+        self.delivery = Some(d);
+        Ok(result)
+    }
+    fn poll_bridge(&mut self, req: &UiRequest) -> Result<Option<Value>> {
+        let Some(owner) = req.owner.as_ref() else {
+            return Ok(None);
+        };
+        if owner.len() != 32 || !owner.bytes().all(|x| x.is_ascii_hexdigit()) {
+            return Err("Invalid session ID".into());
+        }
+        if let Some(b) = &self.bridge {
+            if b.owner != *owner {
+                return Err("Another window owns the bridge".into());
+            }
+        }
+        if req.release {
+            self.bridge = None;
+            self.expire();
+            return Ok(None);
+        }
+        let scope = req.scope.ok_or("Missing CRC scope")?;
+        self.bridge = Some(Bridge {
+            owner: owner.clone(),
+            scope,
+            updated: now(),
+        });
+        if let Some(d) = &mut self.delivery {
+            if &d.owner != owner {
+                return Ok(None);
+            }
+            if let Some(r) = &req.receipt {
+                if r.id == d.id && matches!(d.status.as_str(), "dispatched" | "written") {
+                    match r.status.as_str() {
+                        "written" | "failed" => d.status = r.status.clone(),
+                        "acknowledged" => {
+                            let bytes = parse(r.response.as_deref().ok_or("Missing reply")?)?;
+                            let p = scope.decode(&bytes)?;
+                            let sent = parse(&d.frame)?;
+                            if !(sent.get(1) == Some(&p.cmd) && p.payload.is_none()
+                                || sent.get(1) == Some(&182) && p.cmd == 185 && p.payload.is_some())
+                            {
+                                return Err("Unexpected device reply".into());
+                            }
+                            d.status = r.status.clone();
+                            d.response = Some(hex(&bytes));
+                        }
+                        _ => return Err("Invalid bridge receipt".into()),
+                    }
+                }
+            }
+            if d.status == "queued" {
+                d.status = "dispatched".into();
+                return Ok(Some(d.report()));
+            }
+        }
+        Ok(None)
+    }
+    pub fn snapshot(&self) -> Result<Value> {
+        let mut v = value(&self.studio)?;
+        v["history"] = json!(self.history);
+        Ok(v)
+    }
+    pub fn ui(&mut self, body: Value) -> Result<Value> {
+        let req: UiRequest = from(&body)?;
+        let mut state = self.snapshot()?;
+        // Compare fields independently. A stale slider cannot rewind an unrelated
+        // CLI update. Arrays (scenes, steps) are compared as a single unit.
+        for edit in &req.changes {
+            let path: Vec<_> = edit.path.iter().map(String::as_str).collect();
+            let valid = matches!(
+                path.as_slice(),
+                ["settings", _]
+                    | ["light", _]
+                    | ["groups", _, _]
+                    | ["active"]
+                    | ["steps"]
+                    | ["scenes"]
+                    | ["history"]
+            );
+            if !valid {
+                return Err("Unknown editable path".into());
+            }
+            let mut target = &mut state;
+            for key in &edit.path {
+                target = target.get_mut(key).ok_or("Unknown editable property")?;
+            }
+            if *target != edit.before && *target != edit.after {
+                return Err("Conflict: refresh and retry".into());
+            }
+            *target = edit.after.clone();
+        }
+        if !req.changes.is_empty() {
+            self.history = from(&state["history"])?;
+            self.studio = from(&state)?;
+            self.studio.normalize()?;
+            if self
+                .history
+                .keys()
+                .any(|k| k.len() != 1 || !LABELS.contains(k))
+            {
+                return Err("Unknown history group".into());
+            }
+            self.pending = None;
+        }
+        for frame in &req.simulate {
+            self.mock.exchange(Scope::Include, &parse(frame)?)?;
+        }
+        let delivery = self.poll_bridge(&req)?;
+        let changed = !req.changes.is_empty() || !req.simulate.is_empty();
+        let mut response = json!({"revision":self.revision+u64::from(changed),"delivery":delivery});
+        if changed || req.since != Some(self.revision) {
+            response["state"] = self.snapshot()?;
+            response["simulator"] = value(&self.mock)?;
+        }
+        Ok(response)
+    }
+}
+pub fn default_path() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("LUMASYNC_STATE") {
+        return Ok(path.into());
+    }
+    #[cfg(windows)]
+    let base = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?);
+    #[cfg(target_os = "macos")]
+    let base = PathBuf::from(std::env::var_os("HOME").ok_or("HOME unavailable")?)
+        .join("Library/Application Support");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let base = PathBuf::from(std::env::var_os("HOME").ok_or("HOME unavailable")?).join(".config");
+    Ok(base.join("LumaSync/studio-v1.json"))
+}
+fn local_file(path: &Path, new: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).create_new(new);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+pub fn transact(path: &Path, mutate: impl FnOnce(&mut Session) -> Result<Value>) -> Result<Value> {
+    if path == Path::new(":memory:") {
+        return mutate(&mut Session::default());
+    }
+    let dir = path.parent().ok_or("Invalid state path")?;
+    let name = path.file_name().ok_or("Missing state filename")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let lock = local_file(
+        &dir.join(format!(".{}.lock", name.to_string_lossy())),
+        false,
+    )
+    .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let mut state = match fs::read(path) {
+        Ok(b) => {
+            serde_json::from_slice::<Session>(&b).map_err(|_| "State is corrupt or incompatible")?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Session::default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    state.studio.normalize()?;
+    let before = value(&state)?;
+    state.expire();
+    let mut result = mutate(&mut state)?;
+    state.studio.normalize()?;
+    let after = value(&state)?;
+    if before != after {
+        let changed = ["studio", "history", "mock"]
+            .iter()
+            .any(|k| before[*k] != after[*k]);
+        state.revision = before["revision"]
+            .as_u64()
+            .unwrap_or(0)
+            .wrapping_add(u64::from(changed));
+        if result.get("delivery").is_some() {
+            result["revision"] = json!(state.revision);
+        }
+        let temporary = dir.join(format!(".lumasync-{}.tmp", token()));
+        let mut file = local_file(&temporary, true).map_err(|e| e.to_string())?;
+        let write = (|| -> std::io::Result<()> {
+            file.write_all(&serde_json::to_vec(&state)?)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, path)
+        })();
+        if let Err(e) = write {
+            let _ = fs::remove_file(&temporary);
+            return Err(e.to_string());
+        }
+    }
+    Ok(result)
+}

@@ -7,33 +7,33 @@
 
 照明制御の対象プラットフォーム **Windows · Android · iOS · macOS**
 
-## フェーズ 1
+**0.1.0** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
 
-Swift の参照実装と実機不要のテストを提供しています。クライアントは開発中です。 `swift test`
+## インストール
+
+- **Windows x64** — ZIP を展開して `LumaSync.exe` を実行します。Web Bluetooth と Web Serial に対応した最新のブラウザを使用してください。
+- **Android 8+** — APK をダウンロードし、端末に手動でインストールします。
+- **macOS 14+** — ユニバーサル版の DMG は Apple の公証を受けていません。まず配布元を確認し、DMG の SHA-256 をリリースページの値と照合してください。配布元が信頼でき、値が一致した場合に限り、DMG を開いて LumaSync を「アプリケーション」（Applications）にドラッグし、起動を試みます。ブロックされた場合は「システム設定 → プライバシーとセキュリティ」で LumaSync に限り「このまま開く」を選びます。システム全体のセキュリティ機能は無効にしないでください。
+- **iOS 17+** — ソースコードのみです。 先に `python3 scripts/assets.py` でリソースを生成します。Xcode で `App/apple/LumaSync.xcodeproj` を開き、自分の開発チームを選択して署名し、端末で実行します。
+
+## 初回接続
+
+初期状態ではシミュレータが有効で、実機なしで操作を試せます。実機のブリッジに接続する際は、コントローラの仕様に従って、先頭バイト `0xF0` を CRC-8 の計算に含めるかどうかを必ず選択してください。プロファイル A～E の仕様で未確定の項目は [Issue #2](https://github.com/VailElla/LumaSync/issues/2) をご覧ください。記載のプロファイルは機器との互換性を保証するものではありません。
+
+## アーキテクチャ
+
+ネイティブ CLI と WebAssembly モジュールは Rust のコアを共有します。全プラットフォームで英語と中国語に対応した共通のオフライン画面を使用します。BLE とシリアル通信は各プラットフォームの対応状況に応じて専用のアダプタが処理します。Swift パッケージは契約テスト用の独立した参照実装です。
 
 クリーンルーム方式を採用し、仕様の作成と実装を分離しています。関連するファームウェアツール [LumaFlash](https://github.com/VailElla/LumaFlash)（GPL-3.0）は別のプロジェクトとして管理されています。
 
 ## ドキュメント
 
+- [CLI ガイド](docs/CLI.md)
+- [アーキテクチャとビルド手順](docs/architecture/CROSS-PLATFORM.md)
 - [調光と露出のルール](docs/specs/BUSINESS-RULES-SPEC.md)
 - [BLE プロファイルとシリアルブリッジのフレーム形式](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [コントリビューター向けクリーンルーム規則](AGENTS.md)
 - [命名と商標のガイドライン](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
-
-## リポジトリの構成
-
-| パス | 予定している役割 |
-| --- | --- |
-| `App/` | アプリのエントリーポイントと各プラットフォームのターゲット |
-| `Packages/StrobeCore/` | ドメインルールと状態モデル |
-| `Packages/StrobeBLE/` | BLE 通信とプロファイルアダプター |
-| `Packages/StrobeUI/` | 再利用可能な SwiftUI ビューとコントロール |
-| `Packages/StrobeTests/` | 単体テストとフレーム仕様の適合テスト |
-| `docs/specs/` | 機能と通信プロトコルの仕様 |
-| `docs/architecture/` | モジュール設計とデータフロー |
-| `docs/compliance/` | 命名と公開前のチェック |
-| `.github/workflows/` | CI チェック |
 
 ## ライセンス
 

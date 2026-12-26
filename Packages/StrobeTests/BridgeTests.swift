@@ -14,7 +14,7 @@ final class BridgeTests: XCTestCase {
       XCTAssertEqual(try c.decode([240, 182]), .acknowledgement(182))
       for (cmd, range): (UInt8, ClosedRange<Int>) in [
         (176, 2...4), (177, 6...6), (178, 6...6), (179, 12...14), (180, 1...4), (181, 7...8),
-        (182, 0...1), (184, 9...9), (185, 12...12), (186, 12...14),
+        (182, 0...1), (184, 9...9), (185, 12...12), (186, 12...12),
       ] {
         for n in 0...17 {
           let f = SerialBridgeV1.Frame.message(

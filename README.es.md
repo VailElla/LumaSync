@@ -7,33 +7,33 @@
 
 Control de iluminación para **Windows · Android · iOS · macOS**
 
-## Fase 1
+**0.1.0** · [Descargar la última versión](https://github.com/VailElla/LumaSync/releases/latest)
 
-Hay bibliotecas de referencia en Swift y pruebas sin hardware. Los clientes están en desarrollo. `swift test`
+## Instalación
+
+- **Windows x64** — Descomprime el ZIP y ejecuta `LumaSync.exe`. Usa un navegador actualizado compatible con Web Bluetooth y Web Serial.
+- **Android 8+** — Descarga el APK e instálalo manualmente en tu dispositivo.
+- **macOS 14+** — El DMG universal no está notarizado por Apple. Primero verifica el origen de la descarga y compara el SHA-256 del DMG con el publicado en la página de la versión. Si confías en el origen y los valores coinciden, abre el DMG, arrastra LumaSync a **Aplicaciones** (Applications) e intenta abrirlo. Si macOS lo bloquea, ve a **Ajustes del Sistema → Privacidad y seguridad** y elige **Abrir igualmente** solo para LumaSync. Mantén activada la protección global del sistema.
+- **iOS 17+** — Solo se distribuye el código fuente. Genera los recursos con `python3 scripts/assets.py`. Abre `App/apple/LumaSync.xcodeproj` en Xcode, selecciona tu equipo de desarrollo, firma la aplicación y ejecútala en tu dispositivo.
+
+## Primera conexión
+
+El simulador está activo de forma predeterminada para que puedas probar los controles sin equipo. Para usar un puente físico, indica expresamente si el CRC-8 incluye el byte inicial `0xF0` según las especificaciones del controlador. Consulta [Issue #2](https://github.com/VailElla/LumaSync/issues/2) para conocer las lagunas en las especificaciones de los perfiles A–E. La presencia de un perfil no garantiza la compatibilidad con tu equipo.
+
+## Arquitectura
+
+La CLI nativa y el módulo WebAssembly comparten un núcleo en Rust. Las cuatro plataformas comparten una interfaz sin conexión en inglés y chino. Los adaptadores de cada plataforma gestionan las conexiones BLE y serie disponibles. El paquete Swift solo sirve de referencia independiente para las pruebas de contrato.
 
 El proyecto sigue el método de sala limpia y separa la redacción de las especificaciones de la implementación. [LumaFlash](https://github.com/VailElla/LumaFlash), la herramienta de firmware complementaria, se mantiene por separado bajo la licencia GPL-3.0.
 
 ## Guía de lectura
 
+- [Guía de la CLI](docs/CLI.md)
+- [Arquitectura y compilación](docs/architecture/CROSS-PLATFORM.md)
 - [Reglas de iluminación y exposición](docs/specs/BUSINESS-RULES-SPEC.md)
 - [Perfiles BLE y tramas del puente serie](docs/specs/BLE-TRANSPORT-SPEC.md)
-- [Windows · Android · iOS · macOS](docs/architecture/CROSS-PLATFORM.md)
 - [Normas de sala limpia para colaboradores](AGENTS.md)
 - [Guía de nombres y marcas](docs/compliance/NAMING-AND-TRADEMARK-GUIDE.md)
-
-## Estructura del repositorio
-
-| Ruta | Función prevista |
-| --- | --- |
-| `App/` | Punto de entrada y destinos por plataforma |
-| `Packages/StrobeCore/` | Reglas de dominio y modelos de estado |
-| `Packages/StrobeBLE/` | Transporte BLE y adaptadores de perfiles |
-| `Packages/StrobeUI/` | Vistas y controles reutilizables de SwiftUI |
-| `Packages/StrobeTests/` | Pruebas unitarias y de conformidad de tramas |
-| `docs/specs/` | Especificaciones funcionales y de comunicación |
-| `docs/architecture/` | Diseño de módulos y flujo de datos |
-| `docs/compliance/` | Revisión de nombres y publicación |
-| `.github/workflows/` | Comprobaciones de CI |
 
 ## Licencia
 
