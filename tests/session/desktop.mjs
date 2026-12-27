@@ -172,18 +172,33 @@ test("two active windows reserve different sequence bytes and do not roll them b
   const f = await fixture(t);
   const a = await f.open(),
     b = await f.open();
+  await a.page.bringToFront();
   await a.click("adjust");
+  await b.page.bringToFront();
   await b.click("adjust");
-  await Promise.all([a.click("direct-on"), b.click("direct-off")]);
+  // Edge can suspend animation frames in a background tab. Trigger the two
+  // real buttons in the same turn, without waiting for their paint cycles.
+  const activate = (page, action) =>
+    page.locator('[data-action="' + action + '"]').evaluate((button) => {
+      if (!button.getClientRects().length || button.disabled)
+        throw Error("Lamp control unavailable");
+      button.click();
+    });
+  await Promise.all([
+    activate(a.page, "direct-on"),
+    activate(b.page, "direct-off"),
+  ]);
   await f.until(() => f.packets.length >= 2);
   assert.deepEqual(
     f.packets.map((p) => p[8]).sort((x, y) => x - y),
     [0, 255],
   );
+  await a.page.bringToFront();
   await a.click("devices");
   await a.page.locator("#lamp-options > summary").click();
   await a.page.locator("#lamp-group").fill("2");
   await a.page.locator("#lamp-group").press("Tab");
+  await b.page.bringToFront();
   await b.click("direct-on");
   await f.until(() => f.packets.length === 3);
   assert.deepEqual(f.packets[2].slice(8, 14), [1, 5, 18, 52, 86, 1]);
