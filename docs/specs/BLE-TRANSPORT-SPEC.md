@@ -87,13 +87,33 @@ Each profile is implemented independently inside `StrobeBLE` against a common ab
 Two wire encodings have been observed and MUST be treated as distinct, non-interchangeable codecs:
 
 1. **Manufacturer Data Encoding (`AD Type 0xFF`)**:
-   - Company ID `0x004E`, 20-byte AD payload: `[7F 6D 3F 65][seq:1][05][uuid:3][grp:1][cmd:1][data:5]`.
+   - Company ID `0x004E`, 20-byte AD element containing this 16-byte manufacturer payload: `[7F 6D 3F 65][seq:1][05][uuid:3][grp:1][cmd:1][data:5]`.
    - Commands: pair `0x10`/`0x11` (within power-on pairing window), power `0x41`/`0x42`, dim `0x43` (`0–150%`), CCT `0x46` (step = `(K - 2700) / 38` covering `2700–6500 K`), HSI `0x4A`, FX `0xA0`/`0xB0`, turbo `0xA1`.
    - Pulse strategy: rising edge sends `0x46` + peak `0x43`; falling edge sends `0x43 = 0`.
 2. **Mobile 16-bit Service UUID List Encoding (Read-Only Observation)**:
    - Observed from a paired mobile client as 9 × 16-bit Service UUIDs starting with `004E`, `807F`.
    - **Verified observations (2026-12-18)**: final dim reading `5%` matched repeated decoded frames; CCT endpoints `6500 K` and `4600 K` decoded to `0x46` steps `100` and `50`, matching `2700 + 38 * step`.
    - **Unverified / Open Items**: intermediate sliding values, arithmetic carry-over edge cases, radiometric light-output verification, and direct transmission from embedded trigger modules (unproven; do not assume support).
+
+#### White-light packets
+
+The wire observations below are **interoperability fixtures**, not a claim that a specific lamp received them. A standalone reference encoder was exercised with the invented transmitter ID `12 34 56`, lamp group 1 and sequence 7. It returned 16 manufacturer bytes. An AD element prepends `13 FF 4E 00` (length excluding the length byte, type, and little-endian company ID). A platform advertising API that accepts the company ID separately receives `0x004E` and only the 16 bytes, exactly once.
+
+| Intent | Manufacturer bytes |
+| --- | --- |
+| Pair during the lamp's power-on window | `7F 6D 3F 65 07 05 FF FF FF FE 10 12 34 56 01 00` |
+| Switch on | `7F 6D 3F 65 07 05 12 34 56 01 41 00 01 01 00 00` |
+| Switch off | `7F 6D 3F 65 07 05 12 34 56 01 42 00 01 01 00 00` |
+| Set 5% | `7F 6D 3F 65 07 05 12 34 56 01 43 00 01 00 05 00` |
+| Set 4600 K | `7F 6D 3F 65 07 05 12 34 56 01 46 00 01 32 00 00` |
+| Set 6500 K | `7F 6D 3F 65 07 05 12 34 56 01 46 00 01 64 00 00` |
+
+The pairing command addresses `FF FF FF FE` and carries the selected three-byte transmitter ID, lamp group and a final zero. It is an explicit user action. Later commands use that transmitter ID and group in bytes 6–9 of the manufacturer payload. This ID belongs to the control app, not a scanned device address. Reuse the local ID when the app restarts. Sequence advances per command modulo 256. Repeated transmissions of the same command keep its sequence.
+
+Use the ordinary 0–100% range. Zero brightness and power-off are distinct commands. For white light, clamp to 2700–6500 K, subtract 2700 and divide by 38, discarding the remainder. For example, 3200 K gives step 13 and 5600 K gives step 76. The incoming panel value uses hundreds of kelvin, not steps. Keep the panel's source group separate from the lamp group. Translate only changed fields. An off event must not replay brightness or implicitly turn the lamp back on.
+
+The lamp receives advertisements without a GATT connection. Starting an advertisement does not confirm pairing or light output. Require user confirmation of a visible response before saving a tested association. Never infer a lamp from a phone's service-UUID list. The separate mobile encoding above remains observation-only.
+
 
 ---
 
