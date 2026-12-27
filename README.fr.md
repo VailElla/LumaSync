@@ -7,7 +7,7 @@
 
 Pilotage de l’éclairage continu pour **Windows · Android · iOS · macOS**
 
-**0.1.3** · [Télécharger la dernière version](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.4** · [Télécharger la dernière version](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 
@@ -20,7 +20,7 @@ Pilotage de l’éclairage continu pour **Windows · Android · iOS · macOS**
 
 Si votre lampe s’associe à une télécommande à l’allumage, choisissez **Pair at power-on** sous Windows ou Android. Allumez uniquement la lampe voulue, touchez aussitôt **Pair**, puis essayez une luminosité de 5 %. Enregistrez la lampe quand vous voyez la différence. Sous macOS ou iOS, ouvrez d’abord LumaSync sur un PC Windows à proximité, choisissez **Settings → Start relay**, puis **Pair via computer** sur l’appareil Apple. Laissez l’application Windows ouverte.
 
-Ouvrez le groupe enregistré pour régler la lampe. Pour piloter la lumière avec une molette, choisissez **Link a handheld controller**, connectez la télécommande, sélectionnez son groupe et touchez **Start following**. Vérifiez l’effet du signal sur la lampe.
+Ouvrez le groupe enregistré pour régler la lampe. Pour utiliser la molette, installez sur la télécommande le micrologiciel pour LumaSync avec LumaFlash et activez son Bluetooth. Choisissez **Link a handheld controller**, connectez la télécommande et sélectionnez son groupe. Réglez la luminosité de la lampe pilote sur la télécommande. Lorsque la valeur affichée change, touchez **Start following** et vérifiez la lampe.
 
 Allumez la lampe et activez le Bluetooth. Dans **Devices**, choisissez **Find nearby devices** puis votre contrôleur. Sélectionnez **Read status** et, dès la réponse, ouvrez **Adjust light** pour régler l’allumage, la luminosité et la température de couleur. Hors connexion, les réglages restent dans un brouillon local.
 

@@ -7,7 +7,7 @@
 
 Dauerlichtsteuerung für **Windows · Android · iOS · macOS**
 
-**0.1.3** · [Neueste Version herunterladen](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.4** · [Neueste Version herunterladen](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 
@@ -20,7 +20,7 @@ Dauerlichtsteuerung für **Windows · Android · iOS · macOS**
 
 Bei Leuchten, die beim Einschalten mit einer Fernbedienung gekoppelt werden, wähle unter Windows oder Android **Pair at power-on**. Schalte nur die gewünschte Leuchte ein, tippe sofort auf **Pair** und teste 5 % Helligkeit. Speichere die Leuchte erst, wenn du eine Änderung siehst. Für macOS oder iOS starte auf einem Windows-PC in der Nähe in LumaSync unter **Settings → Start relay** die Weiterleitung. Wähle auf dem Apple-Gerät **Pair via computer** und lass die Windows-App geöffnet.
 
-Öffne die gespeicherte Gruppe zum Dimmen. Für die Steuerung per Drehregler wähle **Link a handheld controller**, verbinde das Gerät, wähle dessen Gruppe und starte **Start following**. Prüfe die Wirkung an der Leuchte.
+Öffne die gespeicherte Gruppe zum Dimmen. Für die Steuerung per Drehregler installiere mit LumaFlash die LumaSync-Firmware auf dem Handgerät und aktiviere dessen Bluetooth. Wähle **Link a handheld controller**, verbinde das Gerät und wähle die Gruppe aus. Ändere am Handgerät die Helligkeit des Einstelllichts. Sobald sich der angezeigte Wert ändert, wähle **Start following** und prüfe die Leuchte.
 
 Schalte die Leuchte und Bluetooth ein. Öffne **Devices**, tippe auf **Find nearby devices** und wähle das Steuergerät. Tippe auf **Read status**. Nach der Antwort kannst du unter **Adjust light** das Licht ein- und ausschalten sowie Helligkeit und Farbtemperatur einstellen. Ohne Verbindung bleiben Änderungen als lokaler Entwurf erhalten.
 

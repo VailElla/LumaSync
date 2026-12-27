@@ -6,7 +6,10 @@ The requested workflow starts on the X3 Pro and targets a GC150 continuous light
 
 ## Panel input v1
 
-The [LumaFlash linked build](https://github.com/VailElla/LumaFlash/blob/8475c6114d33f223d0b2b89dc4cb6706e7819ccf/docs/X3PRO-LUMASYNC.md) enables panel events separately. The standard 2026.12.27.1 update leaves them disabled. With following stopped, select the handheld group in LumaSync and change its modeling-light brightness. Check that the displayed input changes before enabling lamp output. A Bluetooth connection by itself cannot verify the input.
+1. Use the [LumaFlash linked build](https://github.com/VailElla/LumaFlash/blob/8475c6114d33f223d0b2b89dc4cb6706e7819ccf/docs/X3PRO-LUMASYNC.md) for the matching handheld variant. In the desktop firmware screen, choose the LumaSync edition and run a simulated flash first. The standard 2026.12.27.1 update leaves panel events disabled.
+2. Pair and test the lamp separately. In LumaSync, open the saved lamp group, choose **Link a handheld controller**, connect the handheld and select its input group.
+3. With following stopped, change the modeling-light brightness on the handheld. Check that the displayed input changes. If it does not, check the selected group, firmware edition and Bluetooth connection.
+4. Choose **Start following** and adjust brightness again. Verify the lamp itself changes. The input group and lamp group can have different numbers.
 
 Use an independent Bluetooth connection to the panel. Subscribe to notifications on `FEC8` under service `FEC0`, using the standard Bluetooth base UUID. An optional status read writes `F0 B6 01 00 D8` to `FEC7`. No other writes are needed on the input connection. An earlier device returned status and real-time echoes. Neither response is a panel change.
 
@@ -34,7 +37,7 @@ F0 BE 08 01 02 03 0A 00 05 41 01 6C
 
 A separate firmware replay produced `F0 BE 08 01 02 01 0A 01 28 2B 04 8B` for 4300 K and `F0 BE 08 01 02 02 0A 01 34 2A 02 3A` for 52% brightness at the serial output boundary. The replay did not cover the Bluetooth module or optical output. Ignore a two-byte `F0 BE` acknowledgement.
 
-Bind one input group to a separate output. Valid changes on other groups advance the handheld sequence but never control the chosen lamp. If A sends sequence 2, B sends 3 through 255 then 0 and 1, the next A change at 2 is new. Ignore malformed events, duplicates and status/echo messages (`B9` and `BA`). A disconnect discards the binding, queued changes and partial frames. Reconnecting must not replay a previous change. Never feed the output back to the input.
+Bind one input group to a separate output. Valid changes on other groups advance the handheld sequence but never control the chosen lamp. If A sends sequence 2, B sends 3 through 255 then 0 and 1, the next A change at 2 is new. To recognize a full turn, accumulate observed forward steps of 1–127 between valid events. A whole turn lost in transit cannot be distinguished from a duplicate by sequence alone. Ignore malformed events, duplicates and status/echo messages (`B9` and `BA`). A disconnect discards the binding, queued changes and partial frames. Reconnecting must not replay a previous change. Never feed the output back to the input.
 
 ## Direct lamp route
 

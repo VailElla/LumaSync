@@ -418,7 +418,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         "% · " +
         lastPanel.cct * 100 +
         " K"
-      : t("Turn the dial on this group.", "转动对应组的旋钮。");
+      : t(
+          "Adjust this group’s modeling light on the handheld to check the reading here.",
+          "在主控上调节这组的造型灯亮度，看看这里的数值有没有变化。",
+        );
   function stopFollowing() {
     if (binding) link.cancelPublication(binding);
     pending = binding = lastPanel = draftOwner = null;
@@ -551,8 +554,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         title(t("2 · Connect your handheld", "2 · 连接手持主控")) +
           note(
             t(
-              "Turn on Bluetooth on your handheld. Requires compatible firmware.",
-              "打开主控蓝牙，使用支持联动的固件。",
+              "Install the LumaSync firmware with LumaFlash, then turn on Bluetooth on your handheld.",
+              "先用 LumaFlash 刷入 LumaSync 联动版固件，再打开主控蓝牙。",
             ),
           ) +
           (panel.kind === "idle"
@@ -1926,7 +1929,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       card(
         title(t("About & legal", "关于与法律")) +
           note(
-            "LumaSync 0.1.3 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
+            "LumaSync 0.1.4 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
           ) +
           note(
             t(

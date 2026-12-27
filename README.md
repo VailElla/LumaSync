@@ -7,7 +7,7 @@
 
 Continuous lighting controls for **Windows · Android · iOS · macOS**
 
-**0.1.3** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.4** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 
@@ -20,7 +20,7 @@ Continuous lighting controls for **Windows · Android · iOS · macOS**
 
 For a compatible light that pairs with a remote at power-on, choose **Pair at power-on** on Windows or Android. Switch on only the intended light, tap **Pair**, then try 5% brightness. Save the light only after you see a change. On macOS or iOS, first choose **Settings → Start relay** in LumaSync on a nearby Windows computer, then **Pair via computer** on the Apple device. Keep the Windows app running.
 
-Open the saved group to adjust the light, or choose **Link a handheld controller**, connect the handheld, select its group and start following. A sent signal does not confirm light output.
+Open a saved group to adjust the light. For dial control, install the LumaSync edition of the handheld firmware using LumaFlash, then turn on the handheld’s Bluetooth. Choose **Link a handheld controller**, connect and select its group. Adjust the modeling light on the handheld. Once the value changes here, choose **Start following** and check the lamp.
 
 Turn on the light and Bluetooth. In **Devices**, choose **Find nearby devices** and select your controller. Choose **Read status**, then **Adjust light** to set the power, brightness and color temperature. With no connection, edits stay in a local draft.
 
