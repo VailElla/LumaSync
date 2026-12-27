@@ -156,7 +156,11 @@ public final class MainActivity extends Activity {
                 radio.start(req,beacon); break;
             case "select": radio.select(req.getInt("id")); break;
             case "write": radio.write(bytes(req.getString("hex"))); break;
-            case "advertise": radio.advertise(bytes(req.getString("hex"))); break;
+            case "advertise":
+                if (System.currentTimeMillis() >= req.optLong("expiresAt", Long.MAX_VALUE)) {
+                    radio.error("Delivery expired"); return;
+                }
+                radio.advertise(bytes(req.getString("hex"))); break;
             default: radio.error("Unsupported operation");
         }
     }

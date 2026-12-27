@@ -13,6 +13,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const SHARE_TTL: u64 = 4_000;
+const DELIVERY_TTL: u64 = 8_000;
+
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -43,6 +46,9 @@ pub struct Session {
     pub pending: Option<Pending>,
     bridge: Option<Bridge>,
     delivery: Option<Delivery>,
+    // The desktop file lock protects sequence allocation across windows.
+    // Addresses and confirmed lamp groups stay in local client storage.
+    next_sequence: Option<u8>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Bridge {
@@ -92,9 +98,20 @@ struct Receipt {
     status: String,
     response: Option<String>,
 }
+#[derive(Debug, Deserialize)]
+pub struct Ticket {
+    owner: String,
+    id: String,
+}
+#[derive(Debug, Deserialize)]
+struct Reservation {
+    seed: u8,
+    ticket: Option<Ticket>,
+}
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct UiRequest {
+    reserve: Option<Reservation>,
     since: Option<u64>,
     changes: Vec<Edit>,
     simulate: Vec<String>,
@@ -111,12 +128,12 @@ impl Session {
         if self
             .bridge
             .as_ref()
-            .is_some_and(|b| time.abs_diff(b.updated) > 4000)
+            .is_some_and(|b| time.abs_diff(b.updated) >= SHARE_TTL)
         {
             self.bridge = None;
         }
         if let Some(d) = &mut self.delivery {
-            if d.active() && (time.abs_diff(d.created) > 8000 || self.bridge.is_none()) {
+            if d.active() && (time.abs_diff(d.created) >= DELIVERY_TTL || self.bridge.is_none()) {
                 d.status = if d.status == "queued" {
                     "expired"
                 } else {
@@ -125,6 +142,30 @@ impl Session {
                 .into();
             }
         }
+    }
+    /// A dispatched command stays valid only on the same live sharing
+    /// session. A fresh heartbeat cannot revive an expired delivery.
+    pub fn valid_until(&self, ticket: &Ticket) -> Option<u64> {
+        let bridge = self.bridge.as_ref()?;
+        let delivery = self.delivery.as_ref()?;
+        let end = (bridge.updated + SHARE_TTL).min(delivery.created + DELIVERY_TTL);
+        (bridge.direct
+            && bridge.owner == ticket.owner
+            && delivery.owner == ticket.owner
+            && delivery.id == ticket.id
+            && delivery.intent.is_some()
+            && delivery.status == "dispatched"
+            && now() < end)
+            .then_some(end)
+    }
+    fn reserve(&mut self, request: Reservation) -> Result<Value> {
+        let deadline = match request.ticket {
+            Some(ticket) => self.valid_until(&ticket).ok_or("Delivery expired")?,
+            None => now() + DELIVERY_TTL,
+        };
+        let seq = self.next_sequence.unwrap_or(request.seed);
+        self.next_sequence = Some(seq.wrapping_add(1));
+        Ok(json!({"seq":seq,"expiresAt":deadline}))
     }
     pub fn direct(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| b.direct)
@@ -183,15 +224,17 @@ impl Session {
         if owner.len() != 32 || !owner.bytes().all(|x| x.is_ascii_hexdigit()) {
             return Err("Invalid session ID".into());
         }
+        if req.release {
+            if self.bridge.as_ref().is_some_and(|b| b.owner == *owner) {
+                self.bridge = None;
+                self.expire();
+            }
+            return Ok(None);
+        }
         if let Some(b) = &self.bridge {
             if b.owner != *owner {
                 return Err("Another window owns the bridge".into());
             }
-        }
-        if req.release {
-            self.bridge = None;
-            self.expire();
-            return Ok(None);
         }
         let scope = if req.direct {
             Scope::Include
@@ -241,7 +284,9 @@ impl Session {
             }
             if d.status == "queued" {
                 d.status = "dispatched".into();
-                return Ok(Some(d.report()));
+                let mut report = d.report();
+                report["expiresAt"] = json!(d.created + DELIVERY_TTL);
+                return Ok(Some(report));
             }
         }
         Ok(None)
@@ -253,6 +298,9 @@ impl Session {
     }
     pub fn ui(&mut self, body: Value) -> Result<Value> {
         let req: UiRequest = from(&body)?;
+        if let Some(reserve) = req.reserve {
+            return self.reserve(reserve);
+        }
         let mut state = self.snapshot()?;
         // Compare fields independently. A stale slider cannot rewind an unrelated
         // CLI update. Arrays (scenes, steps) are compared as a single unit.

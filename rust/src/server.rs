@@ -92,7 +92,7 @@ fn serve_request(mut req: Request, path: &Path) {
                 .and_then(|_| serde_json::from_slice(&buf).map_err(|_| "Expected JSON".into()))
                 .and_then(|v| {
                     if broadcast {
-                        crate::publisher::request(v)
+                        crate::publisher::request(v, Some(path))
                     } else {
                         session::transact(path, |s| s.ui(v))
                     }
@@ -143,8 +143,21 @@ pub fn serve(path: PathBuf, open: bool, json_mode: bool) -> Result<Value> {
         println!("LumaSync  {url}   Ctrl+C to stop")
     }
     let _ = std::io::stdout().flush();
+    // Keep the radio on one WinRT thread. Heartbeats and releases must
+    // still reach the session while a queued relay write holds the adapter.
+    let (radio, requests) = std::sync::mpsc::channel();
+    let radio_path = path.clone();
+    std::thread::spawn(move || {
+        for request in requests {
+            serve_request(request, &radio_path);
+        }
+    });
     for request in server.incoming_requests() {
-        serve_request(request, &path);
+        if request.method() == &Method::Post && request.url() == "/broadcast" {
+            radio.send(request).map_err(|_| "Radio worker stopped")?;
+        } else {
+            serve_request(request, &path);
+        }
     }
     Err("Server stopped".into())
 }

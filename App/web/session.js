@@ -6,9 +6,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   "use strict";
   const native = window.webkit?.messageHandlers?.desktop;
   if (!native && location.origin !== "http://127.0.0.1:43167") return;
-  const owner = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-    n.toString(16).padStart(2, "0"),
-  ).join("");
+  const newOwner = () =>
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function edits(before, after) {
@@ -50,7 +51,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.replace = replace;
       this.report = report;
       this.link = link;
-      this.sharing = false;
+      this.owner = null;
+      this.revoked = [];
       this.busy = false;
     }
     schedule(ms = 100) {
@@ -61,20 +63,34 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.changed = true;
       this.schedule();
     }
+    get sharing() {
+      return this.owner !== null;
+    }
     share(enabled) {
-      this.release = this.sharing && !enabled;
-      this.sharing = enabled;
+      if (enabled === this.sharing) return;
+      // Re-enabling the switch, even on the same group, is a new lease.
+      // Do not let a slow poll erase the outstanding release.
+      if (this.owner) this.revoked.push(this.owner);
+      this.owner = enabled ? newOwner() : null;
+      this.receipt = undefined;
       this.schedule(0);
     }
-    deliver(d) {
+    reserve(seed, ticket) {
+      return post({ reserve: { seed, ticket } });
+    }
+    deliver(d, owner) {
       const codec = this.link.codec;
       const receipt = (status, response) => {
-        if (!this.sharing || this.link.codec !== codec) return;
+        if (this.owner !== owner || this.link.codec !== codec) return;
         this.receipt = { id: d.id, status, response };
         this.schedule(0);
       };
+      if (Date.now() >= d.expiresAt) {
+        receipt("failed");
+        return;
+      }
       if (d.intent && this.sharing && this.link.direct) {
-        this.broadcast(d.intent).then(
+        this.broadcast(d.intent, { owner, id: d.id }, d.expiresAt).then(
           () => receipt("advertised"),
           (e) => {
             receipt("failed");
@@ -116,20 +132,28 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         since: this.revision,
         changes: this.base ? edits(this.base, start) : [],
       };
-      if (this.sharing || this.release) {
+      const owner = this.owner;
+      if (owner) {
         Object.assign(req, {
           owner,
           scope: this.link.codec?.scope,
           detected: this.link.detected,
           direct: this.link.direct,
-          release: this.release,
           receipt: this.receipt,
         });
         this.receipt = undefined;
-        this.release = false;
       }
       const codec = this.link.codec;
       try {
+        while (this.revoked.length) {
+          const previous = this.revoked[0];
+          await post({ owner: previous, release: true, since: this.revision });
+          this.revoked.shift();
+        }
+        if (owner !== this.owner || codec !== this.link.codec) {
+          this.changed = true;
+          return;
+        }
         const r = await post(req);
         this.revision = r.revision;
         if (r.state) {
@@ -146,10 +170,16 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           }
           if (!same(current, r.state)) this.replace(r.state);
         }
-        if (r.delivery && codec === this.link.codec) this.deliver(r.delivery);
+        if (
+          r.delivery &&
+          owner &&
+          this.owner === owner &&
+          codec === this.link.codec
+        )
+          this.deliver(r.delivery, owner);
         this.error = null;
       } catch (e) {
-        if (this.sharing) this.share(false);
+        if (this.sharing && owner === this.owner) this.share(false);
         // Never automatically replay a hardware write or stale change.
         this.base = null;
         this.revision = undefined;

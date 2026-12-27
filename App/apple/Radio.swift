@@ -133,6 +133,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             bytes.count <= selected.maximumWriteValueLength(for: mode) else {
         return fail("GATT busy or packet too large")
       }
+      if relay, let expires = body["expiresAt"] as? NSNumber,
+         Date().timeIntervalSince1970 * 1000 >= expires.doubleValue {
+        return fail("Delivery expired")
+      }
       waitingForAck = mode == .withResponse
       selected.writeValue(bytes, for: writer, type: mode)
     default: fail("Unsupported transport operation")

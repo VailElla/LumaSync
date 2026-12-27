@@ -187,6 +187,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         "This device lacks the Bluetooth features needed here. Try another device.",
         "此设备不支持所需的蓝牙功能，请换一台设备。",
       );
+    if (/delivery expired/i.test(message))
+      return t(
+        "Request expired. Send it again if needed.",
+        "请求已过期，如需调整请重新发送。",
+      );
     if (/transmitter storage/i.test(message))
       return t(
         "Allow local storage to keep the light paired.",
@@ -711,7 +716,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       link.codec === job.codec &&
       job.group === emitter.group &&
       (!job.owner || binding === job.owner) &&
-      (!job.cli || shared?.sharing)
+      (!job.ticket || shared?.owner === job.ticket.owner)
     );
   }
   async function drain() {
@@ -722,9 +727,28 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       try {
         while (job.intents.length) {
           if (!currentJob(job)) throw Error("Connection changed");
-          const intent = job.intents.shift();
-          status(t("Sending…", "正在发送…"));
-          await link.publish(emitter.packet(intent));
+          const publish = async () => {
+            if (!currentJob(job)) throw Error("Connection changed");
+            if (Date.now() >= job.expiresAt) throw Error("Delivery expired");
+            const slot = shared
+              ? await shared.reserve(emitter.seq, job.ticket)
+              : null;
+            const expiresAt = Math.min(
+              job.expiresAt,
+              slot?.expiresAt ?? Infinity,
+            );
+            if (!currentJob(job)) throw Error("Connection changed");
+            if (Date.now() >= expiresAt) throw Error("Delivery expired");
+            const intent = job.intents.shift();
+            if (job.ticket && draftOwner === job.ticket) applyDesired([intent]);
+            status(t("Sending…", "正在发送…"));
+            await link.publish(emitter.packet(intent, slot?.seq, job.test), {
+              expiresAt,
+              ticket: job.ticket,
+            });
+          };
+          if (shared) await emitter.exclusive(publish);
+          else await publish();
         }
         if (!currentJob(job)) throw Error("Connection changed");
         status(
@@ -741,11 +765,15 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     transmitting = false;
   }
-  function transmit(intents, { owner, test, cli } = {}) {
+  function transmit(
+    intents,
+    { owner, test, ticket, expiresAt = Date.now() + 8000 } = {},
+  ) {
     if (!link.direct || (!test && !emitter.known))
       return Promise.reject(Error("Disconnected"));
     if (!intents.length) return Promise.resolve();
-    if (!test) applyDesired(intents);
+    if (ticket) draftOwner = ticket;
+    else if (!test) applyDesired(intents);
     // Only merge adjacent operations from this binding. Manual edits and
     // CLI requests keep their position and their own completion receipt.
     const tail = jobs.at(-1);
@@ -765,7 +793,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         group: emitter.group,
         intents,
         owner,
-        cli,
+        ticket,
+        test,
+        expiresAt,
         resolve,
         reject,
       });
@@ -1011,8 +1041,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     // Invalidate older commands even when returning to the same lamp group.
     link.codec = {};
     emitter.group = group;
-    if (forget) emitter.groups.delete(group);
-    emitter.save();
+    emitter.save({ confirmed: forget ? false : undefined });
     pairing = receipt = "";
     render();
   }
@@ -1030,8 +1059,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         () => changeLamp(emitter.group, true),
       );
     if (id === "direct-save" && pairing === "tested") {
-      emitter.groups.add(emitter.group);
-      emitter.save();
+      emitter.save({ confirmed: true });
       applyDesired([{ command: "dim", value: testLevel }]);
       return action("adjust");
     }
@@ -2453,7 +2481,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         );
       },
       link,
-      (intent) => transmit([intent], { cli: true }),
+      (intent, ticket, expiresAt) => transmit([intent], { ticket, expiresAt }),
     );
     shared.sync().then(() => {
       if (!$("title").textContent) render();

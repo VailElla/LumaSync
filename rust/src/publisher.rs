@@ -8,6 +8,7 @@ use lumasync::{
     Result,
 };
 use serde_json::{json, Value};
+use std::path::Path;
 
 pub fn intent(args: &[&str]) -> Result<Command> {
     match args {
@@ -31,7 +32,7 @@ pub fn intent(args: &[&str]) -> Result<Command> {
 
 pub fn command(args: &[&str], send: bool) -> Result<Value> {
     if args == ["status"] {
-        let status = request(json!({"op":"status"}))?;
+        let status = request(json!({"op":"status"}), None)?;
         return Ok(json!({"available":status["available"]}));
     }
     let [id, group, seq, action @ ..] = args else {
@@ -68,7 +69,7 @@ pub fn command(args: &[&str], send: bool) -> Result<Value> {
     for command in commands {
         let packet = output.packet(seq, command)?;
         if send {
-            request(json!({"op":"publish","packet":packet}))?;
+            request(json!({"op":"publish","packet":packet}), None)?;
         }
         packets.push(hex(&packet));
         seq = seq.wrapping_add(1);
@@ -83,7 +84,7 @@ pub fn command(args: &[&str], send: bool) -> Result<Value> {
     Ok(json!({"status":status,"packets":packets,"nextSequence":seq}))
 }
 
-pub fn request(input: Value) -> Result<Value> {
+pub fn request(input: Value, path: Option<&Path>) -> Result<Value> {
     let op = input["op"].as_str().ok_or("Missing radio operation")?;
     let bytes: Vec<u8>;
     let packet = if op == "publish" {
@@ -92,15 +93,46 @@ pub fn request(input: Value) -> Result<Value> {
     } else {
         &[]
     };
+    let ticket: Option<crate::session::Ticket> = from(&input["ticket"])?;
+    let deadline = input["expiresAt"].as_u64().unwrap_or(u64::MAX);
+    let valid = || {
+        if let Some(ticket) = &ticket {
+            // A switch to another lamp or a release may have happened while
+            // the Windows adapter was busy with a relay packet.
+            let Some(file) = path else {
+                return false;
+            };
+            if !crate::session::transact(file, |s| Ok(json!(s.valid_until(ticket).is_some())))
+                .is_ok_and(|ok| ok == true)
+            {
+                return false;
+            }
+        }
+        crate::session::now() < deadline
+    };
+    if op == "publish" && !valid() {
+        return Err("Delivery expired".into());
+    }
     #[cfg(windows)]
     {
-        radio::request(op, packet).map_err(|e| e.to_string())
+        radio::request(op, packet, valid).map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
         let _ = packet;
         Err("Direct advertising requires a Windows Bluetooth adapter".into())
     }
+}
+
+// Local output and the Bluetooth relay share one transmitter. Checking before
+// locking alone would let a queued command outlive its sender.
+#[cfg(any(windows, test))]
+fn radio_slot(
+    queue: &std::sync::Mutex<()>,
+    valid: impl FnOnce() -> bool,
+) -> Option<std::sync::MutexGuard<'_, ()>> {
+    let guard = queue.lock().ok()?;
+    valid().then_some(guard)
 }
 
 #[cfg(windows)]
@@ -130,7 +162,8 @@ mod radio {
                     GattCharacteristicProperties, GattLocalCharacteristic,
                     GattLocalCharacteristicParameters, GattProtectionLevel, GattServiceProvider,
                     GattServiceProviderAdvertisementStatus as ServiceState,
-                    GattServiceProviderAdvertisingParameters, GattWriteRequestedEventArgs,
+                    GattServiceProviderAdvertisingParameters, GattSessionStatus,
+                    GattWriteRequestedEventArgs,
                 },
             },
             Radios::RadioState,
@@ -176,11 +209,7 @@ mod radio {
         Ok(())
     }
 
-    fn publish(data: &[u8], active: Option<&AtomicBool>) -> WinResult<()> {
-        let _guard = TRANSMITTING.lock().map_err(|_| error("Radio busy"))?;
-        if active.is_some_and(|a| !a.load(Ordering::Acquire)) {
-            return Err(error("Relay stopped"));
-        }
+    fn publish(data: &[u8], valid: impl Fn() -> bool) -> WinResult<()> {
         let publisher = Publisher::new()?;
         let writer = DataWriter::new()?;
         writer.WriteBytes(data)?;
@@ -189,11 +218,14 @@ mod radio {
             .Advertisement()?
             .ManufacturerData()?
             .Append(&payload)?;
+        let _slot = radio_slot(&TRANSMITTING, &valid)
+            .ok_or_else(|| error("Delivery expired or disconnected"))?;
         publisher.Start()?;
         let result = (|| {
             let start = Instant::now();
             while publisher.Status()? != TxState::Started {
-                if publisher.Status()? == TxState::Aborted
+                if !valid()
+                    || publisher.Status()? == TxState::Aborted
                     || start.elapsed() > Duration::from_secs(3)
                 {
                     return Err(error("Bluetooth advertising failed to start"));
@@ -227,6 +259,8 @@ mod radio {
         }
     }
     fn receive(args: &GattWriteRequestedEventArgs, active: &AtomicBool) -> WinResult<()> {
+        let received = Instant::now();
+        let session = args.Session()?;
         let request = args.GetRequestAsync()?.join()?;
         let data = request.Value()?;
         let len = data.Length()?;
@@ -243,7 +277,14 @@ mod radio {
         let Ok(payload) = manufacturer(&bytes) else {
             return request.RespondWithProtocolError(0x80);
         };
-        if publish(payload, Some(active)).is_err() {
+        let connected = || {
+            active.load(Ordering::Acquire)
+                && received.elapsed() < Duration::from_secs(4)
+                && session
+                    .SessionStatus()
+                    .is_ok_and(|state| state == GattSessionStatus::Active)
+        };
+        if publish(payload, connected).is_err() {
             return request.RespondWithProtocolError(0x81);
         }
         request.Respond()
@@ -304,7 +345,7 @@ mod radio {
         }
     }
 
-    pub(super) fn request(op: &str, packet: &[u8]) -> WinResult<Value> {
+    pub(super) fn request(op: &str, packet: &[u8], valid: impl Fn() -> bool) -> WinResult<Value> {
         HOST.with(|instance| {
             let mut slot = instance.borrow_mut();
             if slot.is_none() {
@@ -322,7 +363,7 @@ mod radio {
                 return Ok(json!({"relay":false}));
             }
             if op == "publish" {
-                publish(packet, None)?;
+                publish(packet, valid)?;
                 return Ok(json!({"status":"advertised"}));
             }
             if op != "status" && op != "start" {
@@ -339,5 +380,39 @@ mod radio {
             }
             Ok(json!({"available":true,"relay":host.relay.is_some()}))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::radio_slot;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Barrier, Mutex,
+    };
+
+    #[test]
+    fn disconnected_relay_drops_a_waiting_write_even_while_service_is_running() {
+        let radio = Mutex::new(());
+        let service = AtomicBool::new(true);
+        let connected = AtomicBool::new(true);
+        let ready = Barrier::new(2);
+        let valid = || service.load(Ordering::Acquire) && connected.load(Ordering::Acquire);
+        std::thread::scope(|scope| {
+            let manual = radio.lock().unwrap();
+            let relay = scope.spawn(|| {
+                assert!(valid());
+                ready.wait();
+                radio_slot(&radio, valid).is_some()
+            });
+            ready.wait();
+            connected.store(false, Ordering::Release);
+            drop(manual);
+            assert!(!relay.join().unwrap());
+        });
+        connected.store(true, Ordering::Release);
+        assert!(radio_slot(&radio, valid).is_some());
+        service.store(false, Ordering::Release);
+        assert!(radio_slot(&radio, valid).is_none());
     }
 }

@@ -40,7 +40,7 @@ lumasync --json --live direct cct 4600
 lumasync --json bridge status
 ```
 
-A shared transmitter appears as `{"id":"live","protocol":"ProfileE"}`. Use `--live direct on` or `--live direct off` to switch power. Pairing always requires a separate explicit action. A conventional SerialBridgeV1 command will not be routed to this transmitter. Changing lamp groups or disconnecting stops sharing.
+A shared transmitter appears as `{"id":"live","protocol":"ProfileE"}`. Use `--live direct on` or `--live direct off` to switch power. Pairing always requires a separate explicit action. A conventional SerialBridgeV1 command will not be routed to this transmitter. Changing lamp groups or disconnecting stops sharing. Reopening a group starts a new session. A pending command stays with its original session and expires after eight seconds or four seconds without a heartbeat. `expired` means the app never picked it up. With `unknown` the session ended or timed out after dispatch, so check the lamp before retrying. UI windows and `--live direct` use the same sequence counter.
 
 ### Encode a packet or send it from Windows
 

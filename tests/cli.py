@@ -185,6 +185,10 @@ def verify(exe):
             assert call("devices") == [{"id":"live","protocol":"ProfileE"}]
             call("--live","bridge","query",fail=True)
             call("--live","direct","pair",fail=True)
+            revision = ui()["result"]["revision"]
+            assert ui(reserve={"seed":255})["result"]["seq"] == 255
+            assert ui(reserve={"seed":255})["result"]["seq"] == 0
+            assert ui()["result"]["revision"] == revision
             for command,expected in [(("dim","5"),{"command":"dim","value":5}),
                                      (("cct","4600"),{"command":"temperature","value":4600}),
                                      (("on",),{"command":"on"}),(("off",),{"command":"off"})]:
@@ -192,10 +196,25 @@ def verify(exe):
                 assert tx["status"]=="queued" and tx["intent"]==expected and "tx" not in tx
                 item=ui(**publisher)["result"]["delivery"]
                 assert item["id"]==tx["id"]
+                ticket = {"owner":publisher["owner"], "id":item["id"]}
+                assert not ui(reserve={"seed":4,"ticket":dict(ticket, owner=known["owner"])})["ok"]
+                reserved = ui(reserve={"seed":4,"ticket":ticket})["result"]
+                assert 0 < reserved["expiresAt"] <= item["expiresAt"]
                 assert ui(**publisher)["result"]["delivery"] is None
                 assert not ui(**publisher,receipt={"id":tx["id"],"status":"acknowledged","response":"F0B1"})["ok"]
                 assert ui(**publisher,receipt={"id":tx["id"],"status":"advertised"})["ok"]
                 assert call("bridge","status")["last"]["status"] == "advertised"
+                assert not ui(reserve={"seed":4,"ticket":ticket})["ok"]
+            assert ui(**known, release=True)["ok"]
+            assert call("bridge","status")["direct"]
+            call("--live","direct","off")
+            late = ui(**publisher)["result"]["delivery"]
+            assert ui(**publisher,release=True)["ok"]
+            assert ui(owner="ab"*16,direct=True)["ok"]
+            stale = {"owner":publisher["owner"],"id":late["id"]}
+            assert not ui(reserve={"seed":4,"ticket":stale})["ok"]
+            assert call("bridge","status")["last"]["status"] == "unknown"
+            publisher = {"owner":"ab"*16,"direct":True}
             call("--live","direct","on")
             assert ui(**publisher,release=True)["ok"]
             assert call("bridge","status")["last"]["status"] == "expired"

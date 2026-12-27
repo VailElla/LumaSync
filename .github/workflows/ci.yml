@@ -28,6 +28,10 @@ jobs:
           NODE_PATH="$PWD/.build/browser/node_modules" node --test tests/browser/*.mjs
       - run: cargo fmt --manifest-path rust/Cargo.toml --check
       - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - name: Exercise the desktop session service against a simulated radio
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml --bin lumasync
+          NODE_PATH="$PWD/.build/browser/node_modules" node --test --test-timeout=30000 tests/session/*.mjs
       - run: swift test
 
   windows:

@@ -35,13 +35,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     service: "a0788c80-c6fd-4c57-8d63-482fa2f3b913",
     write: "a0788c81-c6fd-4c57-8d63-482fa2f3b913",
   };
-  async function radio(op, packet) {
+  async function radio(op, packet, guard) {
     if (!windows) throw Error("Advertising unavailable");
     const result = await (
       await fetch("/broadcast", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-LumaSync": "1" },
-        body: JSON.stringify({ op, packet }),
+        body: JSON.stringify({ op, packet, ...guard }),
         cache: "no-store",
       })
     ).json();
@@ -54,52 +54,71 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   class Transmitter {
     constructor() {
       this.key = "lumasync.broadcast.v1";
+      const saved = this.read();
+      this.id =
+        saved?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(3)));
+      this.seq = saved?.seq ?? 0;
+      this.group = saved?.group ?? 1;
+      this.groups = new Set(saved?.groups);
+    }
+    read() {
       let saved;
       try {
         saved = JSON.parse(localStorage.getItem(this.key));
       } catch {}
       const byte = (n) => Number.isInteger(n) && n >= 0 && n < 256;
       if (
-        Array.isArray(saved?.id) &&
-        saved.id.length === 3 &&
-        saved.id.every(byte)
-      ) {
-        this.id = saved.id;
-        this.group = byte(saved.group) ? saved.group : 1;
-        this.seq = byte(saved.seq) ? saved.seq : 0;
-        this.groups = new Set(
-          Array.isArray(saved.groups) ? saved.groups.filter(byte) : [],
-        );
-      } else {
-        this.id = Array.from(crypto.getRandomValues(new Uint8Array(3)));
-        this.seq = 0;
-        this.group = 1;
-        this.groups = new Set();
-      }
+        !Array.isArray(saved?.id) ||
+        saved.id.length !== 3 ||
+        !saved.id.every(byte)
+      )
+        return;
+      return {
+        id: saved.id,
+        seq: byte(saved.seq) ? saved.seq : 0,
+        group: byte(saved.group) ? saved.group : 1,
+        groups: Array.isArray(saved.groups) ? saved.groups.filter(byte) : [],
+      };
     }
-    save() {
-      const { id, group, seq, groups } = this;
+    // Persist only the change made by this window. Other windows can have
+    // different selected groups but must not undo each other's saved lamps.
+    save({ confirmed, next } = {}) {
+      const saved = this.read();
+      const id = saved?.id ?? this.id;
+      const seq = next ?? saved?.seq ?? this.seq;
+      const groups = new Set(saved?.groups ?? this.groups);
+      if (confirmed === true) groups.add(this.group);
+      if (confirmed === false) groups.delete(this.group);
       try {
         localStorage.setItem(
           this.key,
-          JSON.stringify({ id, group, seq, groups: [...groups] }),
+          JSON.stringify({ id, group: this.group, seq, groups: [...groups] }),
         );
       } catch {
         throw Error("Transmitter storage unavailable");
       }
+      Object.assign(this, { id, seq, groups });
     }
     get known() {
       return this.groups.has(this.group);
     }
-    packet(intent) {
-      const { id, group, seq } = this;
+    exclusive(task) {
+      // Coordinate same-origin windows even when two separate UI processes
+      // are open. Desktop sequence allocation also uses the Rust file lock.
+      return navigator.locks ? navigator.locks.request(this.key, task) : task();
+    }
+    packet(intent, sequence, test) {
+      const stored = this.read();
+      if (!test && !stored?.groups.includes(this.group))
+        throw Error("Connection changed");
+      const id = stored?.id ?? this.id;
+      const seq = sequence ?? stored?.seq ?? this.seq;
       const packet = Luma.rust("advertisement", {
-        output: { id, group },
+        output: { id, group: this.group },
         seq,
         intent,
       });
-      this.seq = (seq + 1) % 256;
-      this.save();
+      this.save({ next: (seq + 1) % 256 });
       return packet;
     }
   }
@@ -259,7 +278,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ...relay,
       });
     }
-    publish(packet) {
+    publish(packet, guard) {
       if (!this.direct || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
       return new Promise((resolve, reject) => {
@@ -288,12 +307,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             this.post({
               op: viaRelay ? "write" : "advertise",
               hex: hex(packet),
+              expiresAt: guard.expiresAt,
             });
           } catch (error) {
             tx.fail(error);
           }
         } else {
-          radio("publish", packet).then((r) => {
+          radio("publish", packet, guard).then((r) => {
             if (r.status === "advertised") tx.accept();
             else tx.fail(Error("Advertising failed"));
           }, tx.fail);
