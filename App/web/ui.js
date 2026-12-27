@@ -372,7 +372,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     lastPanel,
     binding,
     pending,
-    activeWrite;
+    draftOwner,
+    panelWrite,
+    forwarding = false;
   const groupLabels = Object.fromEntries(
     Array.from({ length: 16 }, (_, i) => [i, i.toString(16).toUpperCase()]),
   );
@@ -386,7 +388,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         " K"
       : t("Turn the dial on this group.", "转动对应组的旋钮。");
   function stopFollowing() {
-    pending = binding = lastPanel = null;
+    pending = binding = lastPanel = draftOwner = null;
     input.reset(panel.ready ? panelGroup : undefined);
     const hint = document.querySelector('[data-action="handheld"] small');
     if (hint) hint.textContent = panelSummary();
@@ -397,7 +399,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         lastPanel = value;
         if ($("panel-value")) $("panel-value").textContent = panelValue();
         if (binding) {
-          pending = value;
+          pending = draftOwner = value;
           forward();
         }
       }
@@ -419,9 +421,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (page === "devices") render();
   }
   async function forward() {
-    if (activeWrite || busy || !pending || !binding) return;
+    if (forwarding || busy || !pending || !binding) return;
     const current = binding;
-    activeWrite = current;
+    forwarding = true;
     try {
       // Coalesce dial updates while a desktop or manual command owns the ACK.
       // Never deliver them across a disconnect, rebind or failed command.
@@ -433,6 +435,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           return;
         }
       }
+      if (busy || !pending) return;
       const value = pending;
       pending = null;
       const fields = {
@@ -444,12 +447,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (link.codec !== current.codec || !link.output || !panel.ready)
         throw Error("Disconnected");
       const frame = link.codec.light(fields);
-      if (link.hasReplies) await link.request(frame);
-      else await link.send(frame);
+      panelWrite = link.hasReplies ? link.request(frame) : link.send(frame);
+      await panelWrite;
       if (binding !== current) return;
+      target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
+      // An ACK belongs to this write, never to a newer edit or dial event.
+      if (draftOwner !== value) return;
       Object.assign(state.light, fields);
       preferGroupA = false;
-      target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
       save();
       status(
         link.hasReplies
@@ -465,7 +470,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         render();
       }
     } finally {
-      activeWrite = null;
+      panelWrite = null;
+      forwarding = false;
       if (pending) forward();
     }
   }
@@ -1111,6 +1117,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     };
   }
   function editLight(key, value) {
+    draftOwner = null;
     const displayed = displayedLight();
     // The automatic address may differ from the unedited studio defaults.
     if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value)
@@ -1633,6 +1640,15 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           await link.send(frame);
           toast(t("Send requested.", "已请求发送。"));
         } else {
+          // Applying a white-light setting replaces an older unsent dial
+          // value. A dial turn after this click still follows the manual write.
+          if (frame[1] === 177) pending = draftOwner = null;
+          if (panelWrite) await panelWrite;
+          while (link.pending) {
+            if (!(await link.pending.done)) throw Error("No controller reply");
+          }
+          if (!link.ready || link.codec !== current)
+            throw Error("Connection changed");
           record("TX · " + Wire.hex(frame));
           let message;
           if (!link.hasReplies) {
@@ -1906,6 +1922,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         const prior = state,
           { history: recent, ...studio } = incoming;
         state = Luma.restore(studio);
+        if (JSON.stringify(prior.light) !== JSON.stringify(state.light))
+          draftOwner = null;
         if (
           ["mask", "gid", "mode"].some(
             (key) => prior.light[key] !== state.light[key],

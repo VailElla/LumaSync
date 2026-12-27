@@ -151,6 +151,75 @@ test("dial changes during a pending manual command coalesce and leave following 
   assert.equal((await ui.writes())[3][5], 0);
 });
 
+async function editWhileFollowing(t) {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.click("back");
+  await ui.click("adjust");
+  await ui.emit("panel", first);
+  await ui.emit("panel", second);
+  assert.equal((await ui.writes())[1][6], 40);
+  const slider = ui.page.locator("#l-dim");
+  await slider.fill("77");
+  return { ...ui, slider };
+}
+
+test("applying 77% after a 40% write and a queued 52% dial change sends 77% next", async (t) => {
+  const ui = await editWhileFollowing(t);
+  await ui.click("light");
+  assert.equal((await ui.writes()).length, 2);
+  await ui.emit("light", "F0B1");
+  assert.equal(await ui.slider.inputValue(), "77");
+  assert.deepEqual((await ui.writes()).slice(1).map((w) => w[6]), [40, 77]);
+  await ui.emit("light", "F0B1");
+  await ui.click("devices");
+  await ui.click("adjust");
+  assert.equal(await ui.slider.inputValue(), "77");
+  await ui.emit("panel", off);
+  assert.equal((await ui.writes())[3][5], 0);
+});
+
+test("a dial turn after the manual click follows the queued manual write", async (t) => {
+  const ui = await editWhileFollowing(t);
+  await ui.click("light");
+  await ui.emit("panel", off);
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes())[2][6], 77);
+  assert.equal(await ui.slider.inputValue(), "77");
+  await ui.emit("light", "F0B1");
+  const writes = await ui.writes();
+  assert.equal(writes.length, 4);
+  assert.equal(writes[3][5], 0);
+  await ui.emit("light", "F0B1");
+  assert.equal(await ui.slider.inputValue(), "5");
+  assert.equal(await ui.page.locator("#l-on").isChecked(), false);
+});
+
+test("older panel replies cannot replace a newer unsent draft", async (t) => {
+  const ui = await editWhileFollowing(t);
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes())[2][6], 52);
+  assert.equal(await ui.slider.inputValue(), "77");
+  await ui.emit("light", "F0B1");
+  assert.equal(await ui.slider.inputValue(), "77");
+  assert.equal((await ui.writes()).length, 3);
+  await ui.click("light");
+  assert.equal((await ui.writes())[3][6], 77);
+});
+
+test("disconnect during a dial write cancels a waiting manual command", async (t) => {
+  const ui = await editWhileFollowing(t);
+  await ui.click("light");
+  await ui.page.evaluate(() => lumaEvent({ channel: "light", type: "closed" }));
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes()).length, 2);
+  assert.equal(await ui.slider.inputValue(), "77");
+  assert.equal(await ui.control("light").count(), 0);
+});
+
+
 test("disconnect drops a dial change queued while another command waits", async (t) => {
   const ui = await studio(t);
   await ui.query();

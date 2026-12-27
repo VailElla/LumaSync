@@ -33,6 +33,8 @@ Windows uses a compatible browser's Web Bluetooth and Web Serial APIs. macOS use
 
 **Link a handheld controller** opens a second connection for incoming changes. Select the output first, connect the handheld, select its group and choose **Start following**. Changing the input group or losing a link stops forwarding. See [the wire contract and hardware evidence](../specs/PANEL-LINK.md). The two device roles must use separate physical endpoints.
 
+The output accepts one outstanding command at a time. While waiting for a reply, the most recent dial value replaces earlier queued dial values. Editing a slider keeps the local draft intact even if an older reply arrives. Choosing **Apply to light** replaces any queued dial value with the manual setting. A dial turn after that click follows the manual write. Disconnecting discards waiting commands.
+
 The other transport profiles are under **Advanced · protocol tools** for manual interoperability work. They do not appear as discovered or verified lamps.
 
 | Profile | Available in 0.1.2 | Verification boundary |
