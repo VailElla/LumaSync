@@ -5,9 +5,9 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-跨平台燈光控制專案，適用平台為 **Windows · Android · iOS · macOS**
+持續燈控制應用程式，適用於 **Windows · Android · iOS · macOS**
 
-**0.1.1** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 安裝
 
@@ -18,7 +18,9 @@
 
 ## 首次連線
 
-預設使用模擬器，無需硬體即可試用。連接實體橋接器時，請依控制器需求明確選擇 CRC-8 校驗範圍是否包含起始位元組 `0xF0`。A–E 設定檔的規格仍有缺漏，詳見 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)。列出設定檔不代表已驗證裝置相容性。
+開啟燈具和藍牙，在「燈具」中點選「尋找附近裝置」，選取燈光控制器。點選「讀取狀態」，收到回覆後即可前往調光頁面，設定開關、亮度和色溫。未連線時可在本機編輯草稿。
+
+控制器回覆表示已收到指令。燈具直連和[手持主控連動](docs/specs/PANEL-LINK.md)仍待實燈驗證，裝置相容性詳見 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)。
 
 ## 架構
 

@@ -4,7 +4,7 @@ use lumasync::{domain::*, from, value, wire::*, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-pub const HELP: &str = r#"LumaSync 0.1.1  --json  --state FILE  --scope include|exclude
+pub const HELP: &str = r#"LumaSync 0.1.2  --json  --state FILE  --scope include|exclude
 version | status | devices | gui | serve
 settings [low=on overdrive=off ttl=standard modeling=on continuous=on third=off standardOnly=off active=6 radioID=1 channel=1]
 group A [enabled=on mode=M manual=40 fec=-4 lamp=on]
@@ -15,7 +15,8 @@ timeline add [ms=500 fade=on wait=off dim=20] | list | play | pause | stop | rem
 preset save NAME | delete NAME | confirm TOKEN | load NAME | list | cancel
 frame encode CMD [PAYLOAD_HEX] | decode HEX | loop HEX | send HEX
 profile A|B|C|D|E|Legacy BODY_HEX
-mock status | query | reset confirm
+panel decode EVENT_HEX
+mock devices | status | query | reset confirm
 bridge status | query
 serial PORT FRAME_HEX --scope include|exclude --send
 Use --live for a bridge shared by the UI. CRC scope follows the selected connection.
@@ -210,9 +211,7 @@ impl Session {
                 Ok(result)
             }
             ["devices"] => {
-                let mut entries = vec![
-                    json!({"id":"mock","name":"Studio","protocol":"SerialBridgeV1","groups":&LABELS[..studio.scene.active]}),
-                ];
+                let mut entries = Vec::new();
                 if self.bridge_status()["ready"] == true {
                     entries.push(json!({"id":"live","protocol":"SerialBridgeV1"}))
                 }
@@ -322,6 +321,10 @@ impl Session {
             }
             ["timeline", args @ ..] => self.timeline(scope, args, live),
             ["preset", args @ ..] => self.presets(args),
+            ["panel", "decode", frame] => panel_event(&parse(frame)?),
+            ["mock", "devices"] => Ok(
+                json!([{"id":"mock","name":"Test fixture","protocol":"SerialBridgeV1","groups":&LABELS[..studio.scene.active]}]),
+            ),
             ["mock", "status"] => value(&self.mock),
             ["mock", "query"] => self.exchange(scope, 182, &[], false),
             ["mock", "reset", "confirm"] => {
@@ -329,7 +332,7 @@ impl Session {
                 self.snapshot()
             }
             ["bridge", "status"] => Ok(self.bridge_status()),
-            ["bridge", "query"] if live => self.exchange(scope, 182, &[], true),
+            ["bridge", "query"] if live => self.exchange(scope, 182, self.query_payload(), true),
             ["frame", "encode", cmd, rest @ ..] if rest.len() <= 1 => {
                 let cmd = parse(cmd)?;
                 if cmd.len() != 1 {

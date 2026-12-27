@@ -21,8 +21,11 @@ test -s "$app/Contents/Resources/AppIcon.icns"
 ios="$out/device/Build/Products/Release-iphoneos/LumaSync.app"
 test -s "$ios/Assets.car"
 test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$ios/Info.plist")" = AppIcon
-lipo "$app/Contents/MacOS/LumaSync" -verify_arch arm64 x86_64
-lipo "$app/Contents/Helpers/lumasync" -verify_arch arm64 x86_64
+# Xcode 27 lipo accepts one architecture per verification.
+for arch in arm64 x86_64; do
+  lipo "$app/Contents/MacOS/LumaSync" -verify_arch "$arch"
+  lipo "$app/Contents/Helpers/lumasync" -verify_arch "$arch"
+done
 codesign --force --sign - "$app/Contents/Helpers/lumasync"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

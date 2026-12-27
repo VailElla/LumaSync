@@ -5,9 +5,9 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-Shared lighting controls for **Windows · Android · iOS · macOS**
+Continuous lighting controls for **Windows · Android · iOS · macOS**
 
-**0.1.1** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 
@@ -18,7 +18,9 @@ Shared lighting controls for **Windows · Android · iOS · macOS**
 
 ## First connection
 
-LumaSync starts in simulator mode. Try the controls without hardware. For a physical bridge, explicitly choose whether CRC-8 covers the leading byte `0xF0` according to your controller’s requirements. [Issue #2](https://github.com/VailElla/LumaSync/issues/2) tracks gaps in the A–E profile specifications. A listed profile does not guarantee device compatibility.
+Turn on the light and Bluetooth. In **Devices**, choose **Find nearby devices** and select your controller. Choose **Read status**, then **Adjust light** to set the power, brightness and color temperature. With no connection, edits stay in a local draft.
+
+A controller reply confirms receipt. Direct lamp control and the [handheld link](docs/specs/PANEL-LINK.md) still need a physical light test. See [Issue #2](https://github.com/VailElla/LumaSync/issues/2) for compatibility details.
 
 ## Architecture
 

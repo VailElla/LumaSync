@@ -268,3 +268,17 @@ pub fn profile(id: &str, body: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
+
+/// Handheld panel input is separate from bridge output and status echoes.
+pub fn panel_event(frame: &[u8]) -> Result<Value> {
+    let [0xf0, 0xbe, 8, 1, model @ 1..=5, seq, group @ 0..=15, on @ 0..=1, dim @ 0..=100, cct @ 18..=100, changed @ 1..=7, crc] =
+        frame
+    else {
+        return Err("Invalid panel event".into());
+    };
+    if maxim(&frame[..11]) != *crc {
+        return Err("Panel checksum mismatch".into());
+    }
+    Ok(json!({"model":model,"seq":seq,"group":group,"on":*on==1,
+        "dim":dim,"cct":cct,"changed":changed}))
+}

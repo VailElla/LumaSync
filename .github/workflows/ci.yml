@@ -22,6 +22,10 @@ jobs:
       - run: python3 scripts/check.py
       - run: python3 scripts/assets.py
       - run: node --test tests/*.mjs
+      - name: Exercise connected and disconnected UI flows in Chrome
+        run: |
+          npm install --prefix .build/browser --no-save --ignore-scripts --no-package-lock --no-audit playwright-core@1.66.1
+          NODE_PATH="$PWD/.build/browser/node_modules" node --test tests/browser/*.mjs
       - run: cargo fmt --manifest-path rust/Cargo.toml --check
       - run: cargo test --manifest-path rust/Cargo.toml --locked
       - run: swift test

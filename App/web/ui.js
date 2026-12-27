@@ -73,55 +73,160 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           `<option value="${esc(k)}" ${String(value) === k ? "selected" : ""}>${esc(v)}</option>`,
       )
       .join("")}</select></label>`;
-  const slider = (id, label, value, min, max) =>
-    `<div><label for="${id}">${label}<output id="out-${id}">${value}</output></label><input type="range" id="${id}" value="${value}" min="${min}" max="${max}"></div>`;
+  const displayValue = (id, value) => {
+    if (id.endsWith("-hue")) return value + "°";
+    if (link.detected && link.output) {
+      if (id.endsWith("-dim")) return value + "%";
+      if (id.endsWith("-cct")) return value * 100 + " K";
+    }
+    return value;
+  };
+  const slider = (id, label, value, min, max, low = "", high = "") =>
+    `<div class="slider"><label for="${id}">${label}<output id="out-${id}">${displayValue(id, value)}</output></label><input type="range" id="${id}" value="${value}" min="${min}" max="${max}"><div class="ends"><small>${low}</small><small>${high}</small></div></div>`;
   const note = (body) => `<p class="note">${body}</p>`;
   const card = (body) => `<section class="card">${body}</section>`;
   const row = (body) => `<div class="row spread">${body}</div>`;
   const fields = (body) => `<div class="fields">${body}</div>`;
   const title = (body) => `<h2>${body}</h2>`;
   const icons = {
-    groups: "M3 6h18M3 12h18M3 18h18M8 4v4M15 10v4M10 16v4",
-    lights: "M9 18h6M10 21h4M8 15a7 7 0 1 1 8 0v1H8z",
+    devices:
+      "M12 2v3M4.9 5.1l2.2 2.2M19.1 5.1l-2.2 2.2M3 13H1m22 0h-2M9 19h6M10 22h4M8 16a6 6 0 1 1 8 0",
+    lights: "M3 6h18M3 12h18M3 18h18M8 4v4M15 10v4M10 16v4",
     timeline: "M3 4v16M7 5h13v4H7zM7 12h6v4H7zM16 12h5v4h-5z",
     scenes: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
-    devices: "M5 6l14 12-7 4V2l7 4L5 18",
     settings:
       "M12 2l3 3 4 .5.5 4L22 12l-2.5 2.5-.5 4-4 .5-3 3-3-3-4-.5-.5-4L2 12l2.5-2.5.5-4L9 5z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    radio: "M5 6l14 12-7 4V2l7 4L5 18",
+    plug: "M9 3v5m6-5v5M5 8h14v2h-2v3a5 5 0 0 1-10 0v-3H5zM12 18v4",
+    chevron: "m9 5 7 7-7 7",
+    back: "M20 12H4m7-7-7 7 7 7",
+    circle: "M12 3v8M7 6a8 8 0 1 0 10 0",
+    folder: "M3 19V5h6l3 3h9v11zM12 11v5m-2-2 2 2 2-2",
   };
+  const icon = (key) =>
+    `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[key]}"/></svg>`;
   const tabs = () => ({
-    groups: [t("Groups", "分组"), t("Group console", "分组控制台")],
-    lights: [t("Lights", "常亮灯"), t("Light & FX", "常亮灯与特效")],
-    timeline: [t("Timeline", "时间轴"), t("Timeline", "时间轴")],
-    scenes: [t("Scenes", "场景"), t("Scenes & presets", "场景与预设")],
-    devices: [t("Devices", "设备"), t("Devices", "设备发现")],
-    settings: [t("Settings", "设置"), t("Settings", "设置与法律")],
+    devices: [t("Devices", "灯具"), t("My lights", "我的灯具")],
+    lights: [t("Adjust", "调光"), t("Adjust light", "调整灯光")],
+    timeline: [t("Sequence", "序列"), t("Light sequence", "灯光序列")],
+    scenes: [t("Scenes", "场景"), t("My scenes", "我的场景")],
+    settings: [t("Settings", "设置"), t("Settings", "设置")],
   });
-  let page = "groups",
-    selected = "A",
-    stepIndex = -1,
-    scene = "",
+  const details = (heading, body, id = "") =>
+    `<details ${id ? 'id="' + id + '"' : ""}><summary>${heading}</summary><div class="stack">${body}</div></details>`;
+  const option = (action, glyph, label, description) =>
+    btn(
+      action,
+      icon(glyph) +
+        `<span>${label}<small>${description}</small></span>` +
+        icon("chevron"),
+      "option",
+    );
+  const warning = (body) => `<p class="warning" role="status">${esc(body)}</p>`;
+  const link = new Lighting.Link(onEvent);
+  const presets = new Luma.Presets(),
+    events = [];
+  let page = "devices",
+    setup = false,
     profile = "Bridge",
     kind = "ble",
-    messageTimer,
-    confirmAction;
-  let receiver = new Luma.Receiver();
-  const presets = new Luma.Presets();
-  const colors = [
-    "#c4f388",
-    "#ffcc91",
-    "#b9bdff",
-    "#95def5",
-    "#f6afd0",
-    "#f6e08a",
-  ];
-  const link = new Lighting.Link(onEvent);
-  const events = [];
+    form = {},
+    scene = "",
+    stepIndex = -1;
+  let messageTimer,
+    confirmAction,
+    origin,
+    history = {},
+    inspection,
+    issue = "",
+    draft,
+    receipt = "",
+    busy = false,
+    target,
+    preferGroupA = false;
+  const deviceName = () =>
+    link.name ||
+    (link.kind === "serial"
+      ? t("USB controller", "有线控制器")
+      : t("Bluetooth device", "蓝牙设备"));
+  const bridgeName = () =>
+    link.status
+      ? t("Controller replied", "控制器已响应")
+      : t("Link open", "通道已连接");
   function toast(text) {
     clearTimeout(messageTimer);
     $("toast").textContent = text;
     $("toast").hidden = false;
-    messageTimer = setTimeout(() => ($("toast").hidden = true), 3800);
+    messageTimer = setTimeout(() => ($("toast").hidden = true), 4500);
+  }
+  function explain(error) {
+    const message = String(error?.message || error);
+    if (error?.name === "NotFoundError" || error?.name === "AbortError")
+      return t(
+        "No device selected. Try again with the light nearby.",
+        "没有选中设备。请把灯移近后重试。",
+      );
+    if (
+      /permission|bluetooth unavailable|bluetooth is off|scanner unavailable/i.test(
+        message,
+      )
+    )
+      return t(
+        "Allow Bluetooth in Settings and turn it on.",
+        "请开启蓝牙并在系统设置中允许访问。",
+      );
+    if (/choose a separate device/i.test(message))
+      return t(
+        "Choose a different device for the handheld and the light.",
+        "灯具和手持主控需要分别连接，请选另一台设备。",
+      );
+    if (/service|characteristic|notif|subscription/i.test(message))
+      return t(
+        "Check the device and connection settings.",
+        "请核对设备和连接资料。",
+      );
+    if (/no controller reply/i.test(message))
+      return t(
+        "No reply. Check the controller and retry.",
+        "控制器没有回复，请检查连接后重试。",
+      );
+    if (/busy/i.test(message))
+      return t(
+        "Wait for the previous command to finish.",
+        "上一条指令尚未完成，请稍候。",
+      );
+    if (/disconnected|connection changed/i.test(message))
+      return t(
+        "Connection lost. Reconnect before sending.",
+        "连接已断开，请重新连接后再发送。",
+      );
+    if (/crc scope/i.test(message))
+      return t(
+        "Choose the checksum specified for your controller.",
+        "请按控制器说明选择校验方式。",
+      );
+    if (/uuid|d44bc439|c304|legacy/i.test(message))
+      return t(
+        "Check the service and characteristic identifiers in your device instructions.",
+        "请核对设备说明中的服务和读写标识。",
+      );
+    if (/hexadecimal|128-bit|body|bytes|frame|manufacturer/i.test(message))
+      return t(
+        "Check the length and format of the supplied data.",
+        "请检查所填数据的长度和格式。",
+      );
+    if (/scene/i.test(message))
+      return t("Enter a scene name first.", "请先输入场景名称。");
+    if (
+      /timed out|failed|unavailable|connection|gatt|serial|rejected|port/i.test(
+        message,
+      )
+    )
+      return t(
+        "Check power, distance and other connections.",
+        "请检查电源、距离和其他连接。",
+      );
+    return message;
   }
   function record(text) {
     events.unshift(text);
@@ -129,21 +234,53 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     monitor();
   }
   function monitor() {
-    $("monitor").hidden =
-      !events.length || !["devices", "lights", "timeline"].includes(page);
-    $("monitor").innerHTML = card(
-      title(t("Session activity", "本次通信")) +
-        `<pre>${esc(events.join("\n"))}</pre>`,
-    );
+    const el = $("monitor");
+    el.hidden = !events.length || page !== "devices" || !link.ready;
+    if (!$("traffic"))
+      el.innerHTML = card(
+        details(t("Connection log", "连接日志"), '<pre id="traffic"></pre>'),
+      );
+    $("traffic").textContent = events.join("\n");
   }
-  function onEvent(e) {
-    if (e.type === "mock") {
-      shared?.simulate(e.frame);
+  function connection() {
+    const button = $("connection");
+    if (panelView) {
+      button.textContent = panel.ready
+        ? t("Handheld connected", "主控已连接")
+        : panel.scanning
+          ? t("Searching", "正在查找")
+          : panel.connecting
+            ? t("Connecting", "正在连接")
+            : t("Disconnected", "未连接");
+      button.className = panel.ready
+        ? "confirmed"
+        : panel.scanning || panel.connecting
+          ? "waiting"
+          : "";
       return;
     }
-    if (e.type === "closed" || e.type === "error") shared?.share(false);
+    button.textContent =
+      link.profile === "E"
+        ? t("Broadcast only", "仅广播")
+        : link.ready
+          ? bridgeName()
+          : link.connecting
+            ? t("Connecting", "正在连接")
+            : link.scanning
+              ? t("Searching", "正在查找")
+              : t("Disconnected", "未连接");
+    button.className = link.status
+      ? "confirmed"
+      : link.ready || link.scanning || link.connecting
+        ? "waiting"
+        : "";
+  }
+  function onEvent(e) {
+    if (e.type === "found") {
+      if ($("nearby")) $("nearby").innerHTML = nearby();
+      return;
+    }
     if (e.type === "rx") {
-      shared?.receive(e.result);
       const r = e.result;
       record(
         r.error ||
@@ -152,28 +289,41 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             " · " +
             (r.ack ? "ACK" : JSON.stringify(r.info || r.payload)),
       );
-    } else if (e.type === "notice") record(e.text);
-    else if (e.type === "found") {
-      if ($("nearby")) $("nearby").innerHTML = nearby();
-    } else {
-      const text = e.text || e.type;
-      record(text);
-      toast(text);
-      if (page === "devices") render();
-      else connection();
+      if (r.info && r.cmd === 185) {
+        connection();
+        if (page === "devices" && !busy) render();
+      }
+      return;
     }
+    if (e.type === "notice") {
+      record(e.text);
+      return;
+    }
+    if (e.type === "inspected") {
+      inspection = { name: e.name, matched: e.services?.length > 0 };
+      setup = false;
+    }
+    if (e.type === "closed" || e.type === "error") {
+      stopFollowing();
+      shared?.share(false);
+      target = null;
+      receipt = "";
+      issue = explain(e.text || "Disconnected");
+      if (page !== "devices") toast(issue);
+    }
+    if (e.type === "ready") {
+      preferGroupA =
+        link.detected &&
+        ["mask", "gid", "mode"].every(
+          (key) => state.light[key] === Luma.lightDefaults[key],
+        );
+      issue = "";
+      receipt = "";
+      setup = false;
+    }
+    render();
   }
-  function connection() {
-    const b = $("connection");
-    b.textContent =
-      link.kind === "mock"
-        ? t("Simulator", "模拟设备")
-        : link.ready
-          ? link.kind.toUpperCase() + " · " + link.profile
-          : t("Not ready", "尚未就绪");
-    b.classList.toggle("waiting", !link.ready);
-  }
-  let origin;
+
   function ask(text, fn) {
     $("prompt").textContent = text;
     $("cancel").textContent = t("Cancel", "取消");
@@ -211,310 +361,1009 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     try {
       await fn?.();
     } catch (err) {
-      toast(err.message);
+      toast(explain(err));
     }
   };
-  function power(n) {
-    const ev = -n / 10;
-    if (n < 0) return "+" + ev.toFixed(1) + " EV";
-    return (
-      "1/" + 2 ** Math.floor(n / 10) + (n % 10 ? " −" + (n % 10) / 10 : "")
+  const panel = new Lighting.Link(onPanel, "panel");
+  const input = new Wire.PanelInput();
+  let panelView = false,
+    panelGroup = 10,
+    panelIssue = "",
+    lastPanel,
+    binding,
+    pending,
+    draftOwner,
+    panelWrite,
+    forwarding = false;
+  const groupLabels = Object.fromEntries(
+    Array.from({ length: 16 }, (_, i) => [i, i.toString(16).toUpperCase()]),
+  );
+  const panelValue = () =>
+    lastPanel
+      ? (lastPanel.on ? t("On", "开灯") : t("Off", "关灯")) +
+        " · " +
+        lastPanel.dim +
+        "% · " +
+        lastPanel.cct * 100 +
+        " K"
+      : t("Turn the dial on this group.", "转动对应组的旋钮。");
+  function stopFollowing() {
+    pending = binding = lastPanel = draftOwner = null;
+    input.reset(panel.ready ? panelGroup : undefined);
+    const hint = document.querySelector('[data-action="handheld"] small');
+    if (hint) hint.textContent = panelSummary();
+  }
+  function onPanel(event) {
+    if (event.type === "input") {
+      for (const value of input.push(event.bytes)) {
+        lastPanel = value;
+        if ($("panel-value")) $("panel-value").textContent = panelValue();
+        if (binding) {
+          pending = draftOwner = value;
+          forward();
+        }
+      }
+      return;
+    }
+    if (event.type === "found") {
+      if ($("panel-nearby")) $("panel-nearby").innerHTML = nearby(panel);
+      return;
+    }
+    if (
+      event.type === "closed" ||
+      event.type === "error" ||
+      event.type === "ready"
+    ) {
+      stopFollowing();
+      panelIssue = panel.ready ? "" : explain(event.text || "Disconnected");
+      if (panelIssue) toast(panelIssue);
+    }
+    if (page === "devices") render();
+  }
+  async function forward() {
+    if (forwarding || busy || !pending || !binding) return;
+    const current = binding;
+    forwarding = true;
+    try {
+      // Coalesce dial updates while a desktop or manual command owns the ACK.
+      // Never deliver them across a disconnect, rebind or failed command.
+      while (link.pending) {
+        const acknowledged = await link.pending.done;
+        if (current !== binding) return;
+        if (!acknowledged) {
+          pending = null;
+          return;
+        }
+      }
+      if (busy || !pending) return;
+      const value = pending;
+      pending = null;
+      const fields = {
+        ...current.output,
+        on: value.on,
+        dim: value.dim,
+        cct: value.cct,
+      };
+      if (link.codec !== current.codec || !link.output || !panel.ready)
+        throw Error("Disconnected");
+      const frame = link.codec.light(fields);
+      panelWrite = link.hasReplies ? link.request(frame) : link.send(frame);
+      await panelWrite;
+      if (binding !== current) return;
+      target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
+      // An ACK belongs to this write, never to a newer edit or dial event.
+      if (draftOwner !== value) return;
+      Object.assign(state.light, fields);
+      preferGroupA = false;
+      save();
+      status(
+        link.hasReplies
+          ? t("Panel command acknowledged.", "控制器已收到主控指令。")
+          : t("Sent without a reply.", "已请求发送，暂无回执。"),
+      );
+      if (page === "lights" || page === "devices") render();
+    } catch (error) {
+      if (binding === current) {
+        stopFollowing();
+        panelIssue = explain(error);
+        toast(panelIssue);
+        render();
+      }
+    } finally {
+      panelWrite = null;
+      forwarding = false;
+      if (pending) forward();
+    }
+  }
+  function panelSummary() {
+    return binding
+      ? t("Following group ", "正在跟随 ") +
+          groupLabels[panelGroup] +
+          t("", " 组")
+      : panel.ready
+        ? t("Input connected", "主控已连接")
+        : t("Adjust the light with a dial", "用主控旋钮调灯");
+  }
+  function panelOption() {
+    return option(
+      "handheld",
+      "lights",
+      t("Link a handheld controller", "手持主控联动"),
+      panelSummary(),
     );
   }
-  function groups() {
-    const s = state.settings,
-      [lo, hi] = Luma.bounds(s);
-    const active = [...Luma.keys.slice(0, state.active)];
-    if (!active.includes(selected)) selected = "A";
-    const tiles = active
-      .map((k, i) => {
-        const g = state.groups[k],
-          m = g.mode === "M";
-        return `<article class="card group ${g.enabled ? "" : "off"}" style="--tint:${colors[i % 6]}">
-        <div class="row spread"><span class="badge">${k}</span>
-        <div class="segment">${["M", "TTL"].map((mode) => btn("mode-" + k + "-" + mode, mode, g.mode === mode ? "active" : "")).join("")}</div>
-        ${toggle("enabled-" + k, "", g.enabled).replace('aria-label=""', 'aria-label="Group ' + k + '"')}</div>
-        <div class="readout" id="read-${k}">${m ? power(g.manual) : fec(g.fec)}</div>
-        <div class="row">${btn("minus-" + k, "−", "small", `aria-label="− ${k}"`)}
-        <input aria-label="${k} ${m ? "EV" : "FEC"}" id="level-${k}" type="range" min="${m ? -hi : -128}" max="${m ? -lo : 127}" value="${m ? -g.manual : g.fec}">
-        ${btn("plus-" + k, "+", "small", `aria-label="+ ${k}"`)}</div>
-        <div class="row spread">${toggle("lamp-" + k, t("Modeling", "造型灯"), g.lamp)}${btn("tcm-" + k, "TCM", "small flat")}</div>
-      </article>`;
-      })
-      .join("");
+  function panelScreen() {
+    const selected = panel.name || t("Handheld controller", "手持主控");
     return (
-      `<div class="bar"><div class="row">${toggle("s-low", "LOW", s.low)}${toggle("s-overdrive", "OD", s.overdrive)}</div>
-      <small>${active.filter((k) => state.groups[k].enabled).length} / ${active.length} ${t("enabled", "组已启用")} · ${s.ttl === "standard" ? "Standard" : "Direct-EV"}</small></div>
-      <div class="tiles">${tiles}</div>` +
-      note(
-        t(
-          "Group targets are local. No flash is triggered. TCM uses the last valid simulated main exposure per group.",
-          "分组目标仅在本地生效，不会触发闪光。TCM 使用同组最近一次有效的模拟主曝光。",
-        ),
+      btn("back", icon("back") + t("My lights", "返回灯具"), "flat start") +
+      (panelIssue ? warning(panelIssue) : "") +
+      card(
+        title(t("1 · Choose the light", "1 · 选择要控制的灯")) +
+          (link.output
+            ? note(esc(deviceName()) + " · " + bridgeName())
+            : note(
+                t(
+                  "Select the light to follow the dial.",
+                  "选一盏跟随旋钮变化的灯。",
+                ),
+              ) + btn("back", t("Choose a light", "去连接灯具"))),
       ) +
       card(
-        title(t("Exposure simulator", "曝光模拟器")) +
-          fields(
-            select(
-              "shot-group",
-              t("Group", "分组"),
-              selected,
-              Object.fromEntries(active.map((k) => [k, k])),
-            ) +
-              select("shot-phase", t("Event", "事件"), "main", {
-                main: t("Main", "主曝光"),
-                preflash: t("Pre-flash", "预闪"),
-                cancel: t("Cancel", "取消"),
-                invalid: t("Invalid", "无效"),
-              }) +
-              field(
-                "standard",
-                t("Standard energy", "标准能量"),
-                160,
-                "number",
-                'min="0" max="255"',
+        title(t("2 · Connect your handheld", "2 · 连接手持主控")) +
+          note(
+            t(
+              "Turn on Bluetooth on your handheld. Requires compatible firmware.",
+              "打开主控蓝牙，使用支持联动的固件。",
+            ),
+          ) +
+          (panel.kind === "idle"
+            ? btn("panel-scan", t("Find handheld", "查找手持主控"), "primary")
+            : row(
+                note(
+                  panel.ready
+                    ? esc(selected)
+                    : panel.connecting
+                      ? t("Connecting…", "正在连接…")
+                      : panel.scanning
+                        ? t("Searching…", "正在查找…")
+                        : t("Search finished", "查找结束"),
+                ) +
+                  btn(
+                    "panel-close",
+                    panel.ready
+                      ? t("Disconnect", "断开主控")
+                      : t("Cancel", "取消"),
+                  ),
               ) +
-              field(
-                "direct",
-                t("Direct-EV meter", "线性测光值"),
-                "",
-                "number",
-                'min="0" max="255"',
-              ),
-          ) +
-          row(
-            toggle(
-              "applied",
-              t("Camera applied FEC", "相机已计入补偿"),
-              false,
-            ) + btn("shot", t("Evaluate", "计算"), "primary"),
-          ) +
-          '<output id="result"></output>',
+              (panel.ready || panel.connecting
+                ? ""
+                : `<div id="panel-nearby">${nearby(panel)}</div>`)),
+      ) +
+      (panel.ready
+        ? card(
+            title(t("3 · Choose a group", "3 · 选择联动组")) +
+              select(
+                "panel-group",
+                t("Handheld group", "主控上的组"),
+                panelGroup,
+                groupLabels,
+              ) +
+              `<p class="note" id="panel-value" role="status">${panelValue()}</p>` +
+              (link.output
+                ? note(
+                    t(
+                      "Sync power, brightness and temperature.",
+                      "同步开关、亮度和色温。",
+                    ),
+                  ) +
+                  btn(
+                    "follow",
+                    binding
+                      ? t("Stop following", "停止联动")
+                      : t("Start following", "开始联动"),
+                    binding ? "danger" : "primary",
+                  ) +
+                  feedback()
+                : note(
+                    t(
+                      "Choose a light to start following.",
+                      "连接灯具后即可开始联动。",
+                    ),
+                  )),
+          )
+        : "")
+    );
+  }
+  async function panelAction(id, k) {
+    if (id === "handheld") {
+      panelView = true;
+      return navigate("devices");
+    }
+    if (id === "panel-scan") {
+      panelIssue = "";
+      try {
+        await panel.connect({
+          kind: "ble",
+          profile: "Panel",
+          service: "fec0",
+          write: "fec7",
+          notify: "fec8",
+        });
+      } catch (error) {
+        panelIssue = explain(error);
+      }
+    } else if (id === "panel-close") {
+      stopFollowing();
+      await panel.close();
+    } else if (id === "follow") {
+      if (binding) stopFollowing();
+      else if (panel.ready && link.output) {
+        const { mask, gid, mode } = displayedLight();
+        input.discardPartial();
+        lastPanel = pending = null;
+        binding = { codec: link.codec, output: { mask, gid, mode } };
+        panelIssue = "";
+        receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
+      }
+    } else if (id.startsWith("pick-")) return panel.choose(Number(k));
+    render();
+  }
+
+  function nearby(source = link) {
+    const devices = [...source.devices].sort(
+      (a, b) => Number(!!b.name) - Number(!!a.name),
+    );
+    if (!devices.length)
+      return note(
+        source.scanning
+          ? t("Searching\u2026", "正在搜索…")
+          : t(
+              "No devices found. Move closer and retry.",
+              "未找到设备，请靠近灯具再试。",
+            ),
+      );
+    return devices
+      .map((d) =>
+        btn(
+          (source === panel ? "pick-" : "choose-") + d.id,
+          icon("radio") +
+            `<span>${esc(d.name || t("Unnamed device ", "未命名设备 ") + (d.id + 1))}<small>${d.connectable === false ? t("Broadcast only", "仅广播，无法连接") : source.profile === "Nearby" ? t("Check device", "检查设备") : t("Connect", "连接此设备")}</small></span>` +
+            icon("chevron"),
+          "option",
+          d.connectable === false ? "disabled" : "",
+        ),
+      )
+      .join("");
+  }
+  function welcome() {
+    const result = inspection
+      ? card(
+          title(esc(inspection.name || t("Device checked", "已检查设备"))) +
+            note(
+              inspection.matched
+                ? t(
+                    "This device doesn't support direct dimming here yet.",
+                    "暂不支持直接调节这台设备。",
+                  )
+                : t("No lighting controls found.", "未找到灯光控制功能。"),
+            ) +
+            btn(
+              "discover",
+              t("Check another device", "查找其他设备"),
+              "primary",
+            ),
+        )
+      : `<section class="hero">
+      <div class="fixture" aria-hidden="true"><div class="beam"></div><div class="lamp"></div></div>
+      <div class="intro"><h2>${t("Find your light", "查找身边的灯")}</h2>
+      ${note(t("Turn on the light and Bluetooth, then bring the light close.", "打开灯具和蓝牙，将灯具靠近本机。"))}
+      ${btn("discover", icon("radio") + t("Find nearby devices", "查找附近设备"), "primary wide")}</div></section>`;
+    return (
+      (issue ? warning(issue) : "") +
+      result +
+      '<div class="grid home-actions">' +
+      option(
+        "setup",
+        "plug",
+        t("Connect a controller", "连接灯光控制器"),
+        link.serial
+          ? t("Bluetooth or USB", "蓝牙或有线连接")
+          : t("Search or import settings", "自动查找或导入连接文件"),
+      ) +
+      panelOption() +
+      "</div>" +
+      details(
+        t("Can't find your device?", "找不到设备？"),
+        note(
+          t(
+            "Enable Bluetooth access in Settings, put the light in pairing mode and disconnect other control apps. A broadcast-only light may not appear here.",
+            "在系统设置中允许蓝牙访问，让灯具进入配对模式，并断开其他控灯应用。仅接收广播的灯具可能不会出现。",
+          ),
+        ),
       )
     );
   }
-  function fec(n) {
-    return (n > 0 ? "+" : "") + n / 8 + " EV";
-  }
-  function glow(l) {
-    return `hsl(${l.hue} ${Math.min(100, l.sat)}% ${Math.min(86, 22 + l.dim * 0.6)}%)`;
-  }
-  function disabled() {
-    if (!state.settings.continuous)
-      return card(
-        title(t("Continuous management is off", "常亮灯管理已关闭")) +
-          note(
-            t(
-              "Enable it to edit lights and sequences. No commands are sent when enabling.",
-              "开启后可编辑灯光和时间轴。开启时不发送指令。",
-            ),
-          ) +
-          btn("enable", t("Enable management", "开启管理"), "primary"),
-      );
-    if (link.profile !== "Bridge")
-      return card(
-        note(
-          t(
-            "Use Devices for direct GATT packets. The editor requires a bridge or simulator.",
-            "直连通信请前往设备页。编辑器需要串口桥或模拟设备。",
-          ),
-        ) + btn("devices", t("Devices", "设备")),
-      );
-    return "";
-  }
-  const sendLabel = () =>
-    link.kind === "mock"
-      ? t("Run on simulator", "发送到模拟器")
-      : t("Send to bridge", "发送到桥接设备");
-  function lights() {
-    const stop = disabled();
-    if (stop) return stop;
-    const l = state.light;
+  function configuration() {
+    const p = Wire.profiles[profile] || {};
+    const transport = { ble: t("Bluetooth", "蓝牙") };
+    if (link.serial) transport.serial = t("USB serial", "有线串口");
+    const profiles = {
+      Bridge: t("Light controller", "灯光控制器"),
+      A: "ProtocolProfileA",
+      B: "ProtocolProfileB",
+      C: "ProtocolProfileC",
+      Legacy: "ProtocolProfileC · Legacy",
+      D: "ProtocolProfileD",
+    };
+    if (window.AndroidBridge) profiles.E = "ProtocolProfileE";
+    const isBridge = profile === "Bridge";
+    const basic = fields(
+      select("kind", t("Connection", "连接方式"), kind, transport) +
+        (isBridge
+          ? select(
+              "scope",
+              t("Checksum coverage", "校验方式"),
+              form.scope || "",
+              {
+                "": t("See controller instructions", "请按控制器说明选择"),
+                include: t("Include the start byte", "包含起始字节"),
+                exclude: t("Skip the start byte", "跳过起始字节"),
+              },
+            )
+          : ""),
+    );
+    const ids =
+      kind === "serial"
+        ? link.native
+          ? field("path", t("Device port", "设备端口"), form.path || "/dev/cu.")
+          : ""
+        : profile === "E"
+          ? ""
+          : fields(
+              field(
+                "service",
+                t("Service ID", "服务标识"),
+                p.service || form.service || "",
+                "text",
+                p.service ? "readonly" : "",
+              ) +
+                field(
+                  "write",
+                  t("Write ID", "写入标识"),
+                  p.write || form.write || "",
+                  "text",
+                  p.write ? "readonly" : "",
+                ) +
+                field(
+                  "notify",
+                  t("Reply ID · optional", "回复标识 · 可选"),
+                  p.notify || form.notify || "",
+                  "text",
+                  p.notify ? "readonly" : "",
+                ),
+            );
     return (
-      note(
-        t(
-          "Raw bridge fields. Confirm units and group addressing on your controller. The preview is illustrative.",
-          "这里使用桥接原始数值。请先确认控制器单位与分组地址，预览仅供参考。",
+      btn("back", icon("back") + t("My lights", "返回灯具"), "flat start") +
+      (issue ? warning(issue) : "") +
+      (isBridge
+        ? card(
+            title(t("Controller setup", "连接灯光控制器")) +
+              btn(
+                "automatic",
+                t("Find automatically", "自动查找控制器"),
+                "primary wide",
+              ) +
+              note(
+                t(
+                  "For custom settings, import a connection file.",
+                  "自定义连接可导入文件。",
+                ),
+              ) +
+              `<label class="file">${icon("folder")}${t("Import connection file", "导入连接文件")}<input id="setup-file" type="file" accept=".json,application/json"></label>` +
+              (form.loaded
+                ? note(
+                    t(
+                      "Settings imported. Select your device.",
+                      "已导入，请选择设备。",
+                    ),
+                  )
+                : ""),
+          )
+        : "") +
+      card(
+        details(
+          isBridge
+            ? t("Manual setup", "手动填写连接资料")
+            : t("Advanced connection", "高级连接"),
+          basic +
+            ids +
+            (isBridge && kind === "ble"
+              ? note(
+                  t(
+                    "Leave blank for send-only connections.",
+                    "只发不收时可留空。",
+                  ),
+                )
+              : "") +
+            (!isBridge
+              ? note(t("Manual packet testing only.", "仅用于手动调试。"))
+              : "") +
+            btn(
+              "connect",
+              kind === "serial"
+                ? t("Open port", "连接有线控制器")
+                : profile === "E"
+                  ? t("Set up broadcast", "准备广播")
+                  : t("Choose Bluetooth device", "选择蓝牙设备"),
+              "wide primary",
+            ),
+          "manual",
+        ).replace(
+          "<details ",
+          !isBridge || form.loaded || kind === "serial" || form.manual
+            ? "<details open "
+            : "<details ",
         ),
       ) +
+      (kind === "ble"
+        ? card(
+            details(
+              t("Advanced · protocol tools", "高级 · 协议调试"),
+              select("profile", t("Protocol", "协议"), profile, profiles),
+              "protocols",
+            ).replace("<details ", isBridge ? "<details " : "<details open "),
+          )
+        : "") +
+      mesh()
+    );
+  }
+  function mesh() {
+    if (!["A", "D"].includes(profile)) return "";
+    return card(
+      title(
+        "Mesh · " +
+          (link.keys.ready
+            ? t("Loaded", "已导入")
+            : t("Session only", "仅本次会话")),
+      ) +
+        note(
+          t(
+            "Import your own JSON with netKey and appKey, each 32 hex digits. Keys stay in memory only. Automatic device encryption is unavailable.",
+            "可导入自己的密钥文件，netKey 与 appKey 各为 32 位十六进制。密钥仅存内存，目前不提供自动加密。",
+          ),
+        ) +
+        fields(
+          ["netKey", "appKey"]
+            .map((k) =>
+              field(
+                k,
+                k,
+                "",
+                "password",
+                'maxlength="32" autocomplete="new-password"',
+              ),
+            )
+            .join(""),
+        ) +
+        row(
+          btn("keys", t("Import manually", "手动导入")) +
+            btn("forget", t("Clear keys", "清除密钥"), "danger"),
+        ) +
+        `<label class="file">${t("Import key file", "导入密钥文件")}<input id="key-file" type="file" accept=".json,application/json"></label>`,
+    );
+  }
+  function advancedPacket() {
+    return (
+      card(
+        title("ProtocolProfile" + profile) +
+          note(
+            t(
+              "Provide independently verified bytes only. B and C add checksums. A and D require a complete authenticated Proxy PDU. No key is sent.",
+              "仅限独立验证的数据。B 和 C 添加校验，A 和 D 需要完整的已认证代理数据包。不会发送密钥。",
+            ),
+          ) +
+          (profile === "E"
+            ? fields(
+                num("seq", t("Sequence", "序号"), 0) +
+                  field("uuid", t("Identifier · 3 bytes", "标识 · 3 字节")) +
+                  num("gid", t("Group", "组号"), 0) +
+                  field("cmd", t("Command · hex", "指令 · 十六进制")) +
+                  field("data", t("Data · 5 bytes", "数据 · 5 字节")),
+              )
+            : field("body", t("Payload · hex", "数据 · 十六进制"))) +
+          btn("packet", t("Review & send", "检查并发送"), "primary"),
+      ) + mesh()
+    );
+  }
+  function devices() {
+    if (panelView) return panelScreen();
+    if (link.kind === "idle") return setup ? configuration() : welcome();
+    if (!link.ready)
+      return card(
+        row(
+          title(
+            link.connecting
+              ? t("Connecting…", "正在连接…")
+              : link.scanning
+                ? t("Searching nearby…", "正在查找附近设备…")
+                : t("Search finished", "查找结束"),
+          ) + btn("disconnect", t("Cancel", "取消")),
+        ) +
+          (link.connecting
+            ? note(esc(deviceName()))
+            : note(
+                link.profile === "Nearby"
+                  ? t("Choose your device.", "请选择自己的设备。")
+                  : t(
+                      "Select the device that matches your connection settings.",
+                      "请选择与连接资料相符的设备。",
+                    ),
+              ) +
+              `<div id="nearby" aria-live="polite">${nearby()}</div>` +
+              (!link.scanning
+                ? btn("again", t("Search again", "重新查找"), "primary")
+                : "")),
+      );
+    return (
+      card(
+        row(
+          title(
+            link.profile === "E"
+              ? t("Broadcast mode", "广播模式")
+              : esc(deviceName()),
+          ) +
+            btn(
+              "disconnect",
+              link.profile === "E"
+                ? t("Stop", "停止")
+                : t("Disconnect", "断开连接"),
+            ),
+        ) +
+          (link.bridge
+            ? note(
+                link.status
+                  ? t("Controller replied.", "控制器已响应。")
+                  : link.hasReplies
+                    ? t(
+                        "Read status to check the controller.",
+                        "读取状态，检查控制器连接。",
+                      )
+                    : t("Send-only connection", "单向连接"),
+              ) +
+              row(
+                (link.hasReplies
+                  ? btn(
+                      "query",
+                      link.status
+                        ? t("Refresh status", "刷新状态")
+                        : t("Read status", "读取状态"),
+                      link.status ? "" : "primary",
+                    )
+                  : "") +
+                  (link.output
+                    ? btn(
+                        "adjust",
+                        t("Adjust light", "去调光"),
+                        link.status || !link.hasReplies ? "primary" : "",
+                      )
+                    : ""),
+              ) +
+              feedback()
+            : ""),
+      ) +
+      (link.output
+        ? card(panelOption()) +
+          (link.detected && !shared
+            ? ""
+            : card(
+                details(
+                  t("Advanced controller settings", "控制器高级设置"),
+                  (link.detected
+                    ? ""
+                    : fields(
+                        num(
+                          "bits",
+                          t("Enable options", "功能开关值"),
+                          0,
+                          0,
+                          15,
+                        ) +
+                          num(
+                            "mask",
+                            t("Output mask", "输出掩码"),
+                            state.light.mask,
+                          ),
+                      ) + btn("global", t("Apply configuration", "发送配置"))) +
+                    (shared
+                      ? toggle(
+                          "share",
+                          t(
+                            "Allow desktop command line control",
+                            "允许本机命令行控制",
+                          ),
+                          shared.sharing,
+                        ) +
+                        note(
+                          t(
+                            "Only explicit --live commands use this connection until you disconnect.",
+                            "只允许带 --live 的命令使用这条连接，断开后自动关闭。",
+                          ),
+                        )
+                      : ""),
+                  "bridge-options",
+                ),
+              ))
+        : link.bridge
+          ? ""
+          : advancedPacket())
+    );
+  }
+
+  function feedback() {
+    return `<p id="feedback" role="status" ${receipt ? "" : "hidden"}>${esc(receipt)}</p>`;
+  }
+  function glow(l) {
+    const hue = l.sat ? l.hue : Math.round(32 + l.cct * 0.7);
+    return `hsl(${hue} ${l.sat ? (l.sat * 100) / 255 : 42}% ${18 + l.dim * 0.23}%)`;
+  }
+  function draftBanner() {
+    return link.output
+      ? `<div class="bar">${note(esc(deviceName()))}${feedback()}</div>`
+      : `<div class="draft">${icon("folder")}<span>${t("Local draft", "本机草稿")}</span>${btn("devices", t("Connect", "连接灯具"), "small")}</div>`;
+  }
+  function enableCard() {
+    if (state.settings.continuous) return "";
+    return card(
+      title(
+        link.output
+          ? t("Ready to adjust", "开始调光")
+          : t("Connect a controller first", "先连接灯光控制器"),
+      ) +
+        note(
+          link.output
+            ? t("Choose brightness and color.", "调整亮度和颜色。")
+            : t("Or prepare a scene for later.", "也可以先准备一个场景。"),
+        ) +
+        row(
+          (link.output
+            ? ""
+            : btn("devices", t("Connect a light", "连接灯具"), "primary")) +
+            btn(
+              "enable",
+              link.output
+                ? t("Open controls", "打开调光面板")
+                : t("Prepare a draft", "先编辑草稿"),
+              link.output ? "primary" : "",
+            ),
+        ),
+    );
+  }
+  const brightness = (prefix, l) =>
+    link.detected && link.output
+      ? slider(
+          prefix + "-dim",
+          t("Brightness", "亮度"),
+          Math.min(100, l.dim),
+          0,
+          100,
+          t("Dim", "暗"),
+          t("Bright", "亮"),
+        ) +
+        slider(
+          prefix + "-cct",
+          t("Color temperature", "色温"),
+          l.cct === 0 ? 46 : Luma.clamp(l.cct, 18, 100),
+          18,
+          100,
+          t("Warm", "暖光"),
+          t("Cool", "冷光"),
+        )
+      : slider(
+          prefix + "-dim",
+          t("Brightness", "亮度"),
+          l.dim,
+          0,
+          255,
+          t("Lower", "低"),
+          t("Higher", "高"),
+        ) +
+        slider(
+          prefix + "-cct",
+          t("White light temperature", "白光色温"),
+          l.cct,
+          0,
+          255,
+          t("Warmer", "暖"),
+          t("Cooler", "冷"),
+        );
+  const color = (prefix, l) =>
+    slider(prefix + "-hue", t("Color", "颜色"), l.hue, 0, 360) +
+    slider(
+      prefix + "-sat",
+      t("Color intensity", "颜色浓度"),
+      l.sat,
+      0,
+      255,
+      t("Muted", "淡"),
+      t("Vivid", "浓"),
+    );
+  const addressing = (prefix, l) =>
+    fields(
+      num(prefix + "-mask", t("Output mask", "输出掩码"), l.mask) +
+        num(prefix + "-gid", t("Channel or group", "频道或组号"), l.gid) +
+        num(prefix + "-mode", t("Mode number", "模式编号"), l.mode),
+    );
+  const effects = (prefix, l) =>
+    fields(
+      num(prefix + "-fx", t("Effect number", "灯效编号"), l.fx) +
+        num(prefix + "-variant", t("Variation", "变化编号"), l.variant),
+    );
+  const scale = () =>
+    link.detected && link.output
+      ? ""
+      : note(t("Controller scale · 0–255", "控制器刻度 · 0–255"));
+  const sendButton = (id, label) =>
+    link.output ? btn(id, label, "primary wide", busy ? "disabled" : "") : "";
+  // Derive the connected draft without replacing saved values when a device
+  // merely replies to a status request. Save the values the user actually saw.
+  function displayedLight() {
+    const l = state.light;
+    if (!link.detected || !link.output) return l;
+    return {
+      ...l,
+      ...(preferGroupA ? { mask: 64, gid: 10, mode: 1 } : {}),
+      dim: Math.min(100, l.dim),
+      cct: l.cct === 0 ? 46 : Luma.clamp(l.cct, 18, 100),
+    };
+  }
+  function editLight(key, value) {
+    draftOwner = null;
+    const displayed = displayedLight();
+    // The automatic address may differ from the unedited studio defaults.
+    if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value)
+      stopFollowing();
+    state.light = { ...displayed, [key]: value };
+    preferGroupA = false;
+    status("");
+    save();
+  }
+  function whiteLight(l) {
+    return card(
+      row(
+        title(t("White light", "白光")) +
+          toggle("l-on", t("Power", "电源"), l.on),
+      ) +
+        brightness("l", l) +
+        sendButton("light", t("Apply to light", "发送到灯具")) +
+        scale() +
+        details(t("Controller output", "控制器输出"), addressing("l", l)),
+    );
+  }
+  function lights() {
+    if (!state.settings.continuous) return enableCard();
+    const l = state.light;
+    if (link.detected && link.output)
+      return (
+        draftBanner() +
+        whiteLight(displayedLight()) +
+        card(panelOption()) +
+        btn("scenes", t("Save as a scene", "保存为场景"))
+      );
+    return (
+      draftBanner() +
       '<div class="grid">' +
       card(
         row(
-          title(t("Continuous light", "常亮灯")) +
+          title(t("Power & white light", "开关与白光")) +
             toggle("l-on", t("Power", "电源"), l.on),
         ) +
-          `<div id="glow" class="preview" style="--glow:${glow(l)}"><span>${t("Color preview", "色彩预览")}</span></div>` +
-          fields(
-            num("l-mask", t("Target mask", "目标掩码"), l.mask) +
-              num("l-gid", t("Channel / group", "频道 / 分组"), l.gid) +
-              num("l-mode", t("Mode", "模式"), l.mode),
+          brightness("l", l) +
+          scale() +
+          details(
+            t("Output and mode", "输出与模式"),
+            addressing("l", l) +
+              note(
+                t(
+                  "Use the values supplied with your controller.",
+                  "请按控制器说明填写。",
+                ),
+              ),
           ) +
-          slider("l-dim", t("Brightness", "亮度"), l.dim, 0, 255) +
-          slider("l-cct", t("Temperature · CCT", "色温 · CCT"), l.cct, 0, 255) +
-          btn("light", sendLabel() + " · B1", "primary"),
-      ) +
-      card(
-        title(t("Color & effects", "色彩与特效")) +
-          slider("l-hue", t("Hue · °", "色相 · °"), l.hue, 0, 360) +
-          slider("l-sat", t("Saturation", "饱和度"), l.sat, 0, 255) +
-          fields(
-            num("l-fx", t("FX group", "特效组"), l.fx) +
-              num("l-variant", t("Variation", "子效果"), l.variant),
-          ) +
-          row(
-            btn("color", sendLabel() + " · B2", "primary") +
-              btn("pulse", t("Single pulse", "单次脉冲"), "danger"),
-          ) +
-          note(
-            t(
-              "B2 acts on the current controller target. Set B1 first.",
-              "B2 作用于控制器当前目标，请先设置 B1。",
-            ),
+          sendButton(
+            "light",
+            t("Send power and white light", "发送开关和白光设置"),
           ),
       ) +
-      "</div>" +
       card(
-        title(t("Sync pulse · B5", "同步脉冲 · B5")) +
-          fields(
-            num(
-              "pulse-ms",
-              t("Duration · ms", "时长 · 毫秒"),
-              50,
-              5,
-              327675,
-              5,
-            ) +
-              num("peak", "Peak DIM", 0) +
-              num("peak-cct", "Peak CCT", 0) +
-              num("base", "Base DIM", 0) +
-              num("base-cct", "Base CCT", 0) +
-              num("flags", "Flags", 0),
+        title(t("Color & effects", "颜色与灯效")) +
+          color("l", l) +
+          details(
+            t("Effect settings", "灯效设置"),
+            effects("l", l) +
+              note(
+                t(
+                  "Available effects depend on the controller.",
+                  "灯效编号由控制器定义。",
+                ),
+              ),
           ) +
-          btn("sync", sendLabel() + " · B5"),
-      )
+          (link.output
+            ? note(
+                t(
+                  "Send the white settings first to select an output.",
+                  "先发送白光设置以选定目标灯具。",
+                ),
+              )
+            : "") +
+          sendButton("color", t("Send color and effects", "发送颜色和灯效")),
+      ) +
+      "</div>" +
+      row(
+        btn("timeline", t("Build a sequence", "编排灯光序列")) +
+          btn("scenes", t("Save as a scene", "保存为场景")),
+      ) +
+      (link.output
+        ? card(
+            details(
+              t("Advanced · sync pulse", "高级 · 同步脉冲"),
+              note(
+                t(
+                  "Only for controllers with a documented pulse feature. A single pulse may produce intense light.",
+                  "仅用于明确支持脉冲的控制器。单次脉冲可能产生强光。",
+                ),
+              ) +
+                fields(
+                  num(
+                    "pulse-ms",
+                    t("Duration (ms)", "持续毫秒数"),
+                    50,
+                    5,
+                    327675,
+                    5,
+                  ) +
+                    num("peak", t("Peak brightness", "峰值亮度"), 0) +
+                    num("peak-cct", t("Peak temperature", "峰值色温"), 0) +
+                    num("base", t("Base brightness", "基础亮度"), 0) +
+                    num("base-cct", t("Base temperature", "基础色温"), 0) +
+                    num("flags", t("Options", "选项值"), 0),
+                ) +
+                row(
+                  btn("sync", t("Send pulse settings", "发送脉冲设置")) +
+                    btn("pulse", t("One pulse", "单次脉冲"), "danger"),
+                ),
+            ),
+          )
+        : "")
     );
   }
+  const duration = (ms) => ms / 1000 + t(" s", " 秒");
+  const stepLabel = (i) => t("Step ", "第 ") + (i + 1) + t("", " 步");
   function timeline() {
-    const stop = disabled();
-    if (stop) return stop;
+    if (!state.settings.continuous) return enableCard();
     const steps = state.steps,
-      s = steps[stepIndex] || {
-        ...state.light,
-        ms: 500,
-        fade: false,
-        wait: false,
-      };
+      s = draft ||
+        steps[stepIndex] || {
+          ...displayedLight(),
+          ms: 1000,
+          fade: false,
+          wait: false,
+        };
     const strip = steps
       .map((st, i) =>
         btn(
           "step-" + i,
-          "#" + (i + 1) + "<br>" + st.ms + " ms",
+          stepLabel(i) + "<br>" + duration(st.ms),
           i === stepIndex ? "chosen" : "",
-          `style="--glow:${glow(st)};flex:${st.ms} 0 72px"`,
+          `style="--glow:${glow(st)}"`,
         ),
       )
       .join("");
     return (
+      draftBanner() +
       card(
         row(
-          title(t("Program", "灯光程序")) +
-            `<small>${steps.length} / 16 · ${steps.reduce((n, v) => n + v.ms, 0) / 1000} s</small>`,
+          title(t("Sequence draft", "序列草稿")) +
+            `<small>${steps.length} / 16 · ${duration(steps.reduce((n, v) => n + v.ms, 0))}</small>`,
         ) +
           (strip
             ? `<div class="timeline">${strip}</div>`
             : note(
                 t(
-                  "Create a step from your current light settings. Each tick is 5 ms.",
-                  "使用当前灯光参数新建步骤。每个时间单位为 5 毫秒。",
+                  "Choose a duration for the first step.",
+                  "选择时长，添加第一步。",
                 ),
               )) +
-          row(
-            btn(
-              "op-1",
-              t("Play", "播放"),
-              "primary",
-              steps.length ? "" : "disabled",
-            ) +
-              btn("op-2", t("Pause", "暂停")) +
-              btn("op-0", t("Stop", "停止")) +
-              btn("new-step", t("New step", "新建步骤")),
-          ),
+          (steps.length
+            ? row(
+                btn(
+                  "new-step",
+                  t("New step", "新建步骤"),
+                  "",
+                  steps.length >= 16 ? "disabled" : "",
+                ) + btn("scenes", t("Save as scene", "保存为场景")),
+              )
+            : ""),
       ) +
       card(
         title(
-          stepIndex < 0 ? t("New step", "新建步骤") : "#" + (stepIndex + 1),
+          stepIndex < 0 ? t("Add a step", "添加步骤") : stepLabel(stepIndex),
         ) +
           fields(
             num(
-              "st-ms",
-              t("Duration · ms", "时长 · 毫秒"),
-              s.ms,
-              5,
-              327675,
-              5,
-            ) +
-              [
-                "mask",
-                "gid",
-                "mode",
-                "dim",
-                "cct",
-                "hue",
-                "sat",
-                "fx",
-                "variant",
-              ]
-                .map((k) =>
-                  num(
-                    "st-" + k,
-                    k.toUpperCase(),
-                    s[k],
-                    0,
-                    k === "hue" ? 360 : 255,
-                  ),
-                )
-                .join(""),
+              "st-seconds",
+              t("Duration (seconds)", "持续时间（秒）"),
+              s.ms / 1000,
+              0.005,
+              327.675,
+              0.005,
+            ) + toggle("fade", t("Fade gradually", "渐变过渡"), s.fade),
           ) +
-          row(
-            toggle("fade", t("Fade", "渐变"), s.fade) +
-              toggle("wait", t("Wait for trigger", "等待触发"), s.wait),
+          brightness("st", s) +
+          details(
+            t("Color and effects", "颜色与灯效"),
+            color("st", s) + effects("st", s),
+          ) +
+          details(
+            t("Output and trigger", "输出与触发"),
+            addressing("st", s) +
+              toggle("wait", t("Wait for a trigger", "等待外部触发"), s.wait),
           ) +
           row(
             btn(
               "save-step",
               stepIndex < 0
-                ? t("Add step", "添加步骤")
-                : t("Update step", "更新步骤"),
+                ? t("Add to sequence", "添加到序列")
+                : t("Save changes", "保存修改"),
               "primary",
+              stepIndex < 0 && steps.length >= 16 ? "disabled" : "",
             ) +
               (stepIndex >= 0
-                ? btn("write-step", sendLabel() + " · B3") +
-                  btn("remove-step", t("Remove", "移除"), "danger")
+                ? btn("remove-step", t("Remove step", "删除此步"), "danger")
                 : ""),
           ),
       ) +
-      note(
-        t(
-          "Select a step and send B3 to write it. Play, Pause and Stop use B4 on the controller’s existing program.",
-          "选中步骤后发送 B3 写入。播放、暂停、停止使用 B4 控制设备上已写入的程序。",
-        ),
-      )
+      (link.output && !link.detected
+        ? card(
+            title(t("Controller program", "控制器上的程序")) +
+              note(
+                t(
+                  "Playback uses the program on your controller.",
+                  "播放控制器中已保存的程序。",
+                ),
+              ) +
+              (steps.length && link.hasReplies
+                ? sendButton(
+                    "upload",
+                    t("Send saved steps", "发送已保存的步骤"),
+                  )
+                : "") +
+              (stepIndex >= 0
+                ? btn(
+                    "write-step",
+                    t("Send saved step ", "发送已保存的第 ") +
+                      (stepIndex + 1) +
+                      t("", " 步"),
+                  )
+                : "") +
+              row(
+                btn("op-1", t("Play", "播放")) +
+                  btn("op-2", t("Pause", "暂停")) +
+                  btn("op-0", t("Stop", "停止")),
+              ),
+          )
+        : "")
     );
   }
   function scenes() {
-    const name = t("Scene name", "场景名称");
     return (
       card(
-        title(t("Save current setup", "保存当前配置")) +
+        title(t("Save the current look", "保存当前灯光方案")) +
           row(
-            `<div class="stretch">${field("scene", name, scene, "text", 'maxlength="80"')}</div>` +
+            `<div class="stretch">${field("scene", t("Scene name", "场景名称"), scene, "text", 'maxlength="80" placeholder="' + t("e.g. Reading", "例如，书桌暖光") + '"')}</div>` +
               btn("save", t("Save scene", "保存场景"), "primary"),
           ) +
           note(
-            t(
-              "Includes groups, continuous light and all timeline steps. Keys and connection details stay out of scenes.",
-              "包含分组、常亮灯与全部时间轴步骤。密钥与连接信息不会写入。",
-            ),
+            t("Includes lighting and sequence steps.", "包含灯光设置和序列。"),
           ),
       ) +
       (state.scenes.length
@@ -524,10 +1373,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               card(
                 title(esc(s.name)) +
                   note(
-                    `${s.active} ${t("groups", "组")} · ${s.steps.length} ${t("steps", "步")}`,
+                    t("Brightness ", "亮度 ") +
+                      displayValue("l-dim", s.light.dim) +
+                      " · " +
+                      t("Temperature ", "色温 ") +
+                      displayValue("l-cct", s.light.cct) +
+                      " · " +
+                      s.steps.length +
+                      t(" steps", " 步"),
                   ) +
                   row(
-                    btn("load-" + i, t("Load", "载入")) +
+                    btn("load-" + i, t("Load draft", "载入草稿")) +
                       btn("replace-" + i, t("Overwrite", "覆盖")) +
                       btn("delete-" + i, t("Delete", "删除"), "danger"),
                   ),
@@ -536,225 +1392,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             .join("") +
           "</div>"
         : card(
-            note(
-              t(
-                "No scenes yet. Set your groups, name a look and save it here.",
-                "暂无场景。设置分组后在这里命名并保存。",
-              ),
-            ),
-          ))
-    );
-  }
-  function nearby() {
-    return link.devices
-      .map((d, i) =>
-        btn(
-          "choose-" + d.id,
-          (d.name ? esc(d.name) : t("Peripheral ", "外设 ") + (i + 1)) +
-            " · " +
-            Number(d.rssi) +
-            " dBm",
-        ),
-      )
-      .join(" ");
-  }
-  function devices() {
-    const mock = link.kind === "mock",
-      bridge = profile === "Bridge",
-      p = Wire.profiles[profile] || {};
-    const transport = { ble: "Bluetooth LE" };
-    if (link.serial) transport.serial = "Serial · 115200 8N1";
-    const profiles = {
-      Bridge: "SerialBridgeV1",
-      A: "ProtocolProfileA",
-      B: "ProtocolProfileB",
-      C: "ProtocolProfileC",
-      Legacy: "ProtocolProfileC · Legacy",
-      D: "ProtocolProfileD",
-    };
-    if (window.AndroidBridge) profiles.E = "ProtocolProfileE";
-    const form =
-      fields(
-        select("kind", t("Connection", "连接方式"), kind, transport) +
-          (kind === "ble"
-            ? select("profile", t("Protocol", "协议"), profile, profiles)
-            : "") +
-          (bridge
-            ? select("scope", "CRC-8 / MAXIM", "", {
-                "": t("Choose scope", "选择校验范围"),
-                include: t("Include F0", "包含 F0"),
-                exclude: t("Exclude F0", "排除 F0"),
-              })
-            : ""),
-      ) +
-      (kind === "serial" && link.native
-        ? field("path", t("Port", "串口"), "/dev/cu.")
-        : "") +
-      (kind === "ble" && profile !== "E"
-        ? fields(
-            field(
-              "service",
-              "Service UUID",
-              p.service || "",
-              "text",
-              p.service ? "readonly" : "",
-            ) +
-              field(
-                "write",
-                "Write UUID",
-                p.write || "",
-                "text",
-                p.write ? "readonly" : "",
-              ) +
-              field(
-                "notify",
-                t("Notify UUID · optional", "通知 UUID · 可选"),
-                p.notify || "",
-              ),
-          )
-        : "");
-    const setup = mock
-      ? card(
-          title(t("Connect a device", "连接设备")) +
-            note(
-              t(
-                "Use only your own equipment. Enter the UUIDs and CRC coverage verified for your controller. Scanning starts on request.",
-                "仅连接自己的设备。请填写已确认的 UUID 和校验范围。点击下方按钮后才会开始搜索。",
-              ),
-            ) +
-            form +
-            btn(
-              "connect",
-              kind === "serial"
-                ? t("Open port", "打开串口")
-                : t("Discover", "查找设备"),
-              "primary",
-            ),
-        )
-      : card(
-          row(
-            title(
-              link.profile +
-                " · " +
-                (link.ready
-                  ? t("Connected", "已连接")
-                  : t("Waiting", "等待连接")),
-            ) + btn("disconnect", t("Back to simulator", "返回模拟器")),
-          ) + `<div id="nearby">${link.ready ? "" : nearby()}</div>`,
-        );
-    let session = "";
-    const sharing =
-      shared && !mock && bridge && link.ready
-        ? card(
-            toggle(
-              "share",
-              t("Allow CLI on this connection", "允许 CLI 使用本次连接"),
-              shared.sharing,
-            ) +
+            title(t("No saved scenes", "还没有场景")) +
               note(
                 t(
-                  "Explicit --live requests may operate your bridge until you disconnect.",
-                  "此连接断开前，使用 --live 的命令可以操作桥接设备。",
+                  "Adjust the light, then save it here.",
+                  "调整灯光后，在这里保存。",
                 ),
-              ),
-          )
-        : "";
-    if (bridge) {
-      session = card(
-        title("SerialBridgeV1") +
-          note(
-            t(
-              "B6 reads controller status. B0 uses raw enable bits and target mask.",
-              "B6 查询控制器状态。B0 使用原始启用位和目标掩码。",
-            ),
-          ) +
-          fields(
-            num("bits", t("Enable bits", "启用位"), 0, 0, 15) +
-              num("mask", "Mask", state.light.mask),
-          ) +
-          row(
-            btn("global", sendLabel() + " · B0") +
-              btn("query", t("Query status", "查询状态") + " · B6", "primary"),
-          ),
-      );
-    } else if (!mock && link.ready) {
-      session = card(
-        title("ProtocolProfile" + profile) +
-          note(
-            t(
-              "Advanced · Supply independently verified bytes. B and C add framing checks. A and D require a complete authenticated Proxy PDU. No key is sent.",
-              "高级操作：请提供独立验证的字节。B 和 C 添加帧校验，A 和 D 需要完整的已认证代理 PDU，不发送密钥。",
-            ),
-          ) +
-          (profile === "E"
-            ? fields(
-                num("seq", "Seq", 0) +
-                  field("uuid", "UUID · 3 bytes") +
-                  num("gid", "Group", 0) +
-                  field("cmd", "CMD · hex") +
-                  field("data", "Data · 5 bytes"),
-              )
-            : field("body", "Hex")) +
-          btn("packet", t("Review & send", "检查并发送"), "primary"),
-      );
-    }
-    const mesh = ["A", "D"].includes(profile)
-      ? card(
-          title(
-            "Mesh · " +
-              (link.keys.ready
-                ? t("Loaded", "已导入")
-                : t("Session only", "仅本次会话")),
-          ) +
-            note(
-              t(
-                "Import your own JSON with netKey and appKey, each 32 hex digits. Keys are held in memory only. Automatic device encryption awaits complete profile specifications.",
-                "请导入自己的 JSON，netKey 与 appKey 各为 32 位十六进制。密钥仅存内存；设备自动加密仍需补全协议。",
-              ),
-            ) +
-            fields(
-              field(
-                "netKey",
-                "NetKey",
-                "",
-                "password",
-                'maxlength="32" autocomplete="new-password"',
               ) +
-                field(
-                  "appKey",
-                  "AppKey",
-                  "",
-                  "password",
-                  'maxlength="32" autocomplete="new-password"',
-                ),
-            ) +
-            row(
-              btn("keys", t("Import manually", "手动导入")) +
-                btn("forget", t("Clear keys", "清除密钥"), "danger"),
-            ) +
-            '<input id="key-file" type="file" accept=".json,application/json">',
-        )
-      : "";
-    return (
-      setup +
-      sharing +
-      mesh +
-      session +
-      card(
-        title(t("Compatibility", "兼容范围")) +
-          note(
-            t(
-              "A–D support GATT access with known characteristics. E manufacturer advertising is available on Android. Mobile UUID lists are observation only. No automatic pairing or inferred vendor commands.",
-              "A–D 可经已知特征访问 GATT，Android 支持 E 厂商数据广播。移动端 UUID 列表只读。不会自动配对或推测设备指令。",
-            ),
-          ),
-      )
+              btn("lights", t("Adjust light", "去调光")),
+          ))
     );
   }
   function settings() {
     const s = state.settings;
     return (
-      '<div class="grid">' +
       card(
         title(t("Preferences", "偏好设置")) +
           select("s-language", t("Language", "语言"), s.language, {
@@ -762,76 +1413,16 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             en: "English",
             zh: "简体中文",
           }) +
-          select(
-            "active",
-            t("Active groups · simulator", "模拟器分组"),
-            state.active,
-            {
-              1: "A",
-              2: "A–B",
-              3: "A–C",
-              4: "A–D",
-              5: "A–E",
-              6: "A–F",
-              7: "A–F · 1",
-              8: "A–F · 1–2",
-              9: "A–F · 1–3",
-            },
-          ) +
           toggle(
             "s-continuous",
-            t("Continuous management", "常亮灯管理"),
+            t("Enable light editor", "开启灯光编辑"),
             s.continuous,
-          ) +
-          toggle(
-            "s-modeling",
-            t("Modeling enhancements", "造型灯增强"),
-            s.modeling,
-          ) +
-          toggle(
-            "s-low",
-            t("Extended low power · LOW", "扩展低功率 · LOW"),
-            s.low,
-          ) +
-          toggle(
-            "s-overdrive",
-            t("Overdrive · OD", "超功率 · OD"),
-            s.overdrive,
           ),
       ) +
-      card(
-        title(t("Exposure & radio", "曝光与无线")) +
-          select("s-ttl", t("Transmit protocol", "发射协议"), s.ttl, {
-            standard: "Standard",
-            directEV: "Direct-EV",
-          }) +
-          toggle(
-            "s-standardOnly",
-            t("Standard-only receiver", "接收端仅标准协议"),
-            s.standardOnly,
-          ) +
-          toggle("s-third", t("TCM · third stops", "TCM · 1/3 档"), s.third) +
-          fields(
-            field("s-radioID", "Radio ID", s.radioID) +
-              field("s-channel", t("Channel", "频道"), s.channel),
-          ) +
-          note(
-            t(
-              "Use Standard for mixed receivers. Actual channel limits depend on hardware.",
-              "混合接收设备建议使用标准协议。可用频道由硬件决定。",
-            ),
-          ) +
-          btn(
-            "reset",
-            t("Reset preferences & groups", "重置偏好与分组"),
-            "danger",
-          ),
-      ) +
-      "</div>" +
       card(
         title(t("About & legal", "关于与法律")) +
           note(
-            "LumaSync 0.1.1 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
+            "LumaSync 0.1.2 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
           ) +
           note(
             t(
@@ -842,13 +1433,24 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           '<p><a href="https://github.com/VailElla/LumaSync/issues/new" rel="noreferrer" ' +
           (link.native ? "" : 'target="_blank"') +
           ">" +
-          t("Contact via GitHub Issues", "通过 GitHub Issues 联系") +
+          t("Report an issue on GitHub", "在 GitHub 反馈问题") +
+          '</a></p><p><a href="mailto:63608800+VailElla@users.noreply.github.com">' +
+          t("Email the maintainer", "邮件联系维护者") +
           "</a></p>" +
-          '<a href="mailto:63608800+VailElla@users.noreply.github.com">63608800+VailElla@users.noreply.github.com</a>' +
           Object.entries(globalThis.legal || {})
             .map(
               ([k, v]) =>
-                `<details><summary>${k}</summary><pre>${esc(v)}</pre></details>`,
+                `<details><summary>${esc(
+                  t(
+                    k,
+                    {
+                      LICENSE: "Apache 2.0 许可证",
+                      NOTICE: "版权声明",
+                      "LEGAL.md": "法律声明",
+                      "Third-party notices": "第三方软件许可",
+                    }[k] || k,
+                  ),
+                )}</summary><pre>${esc(v)}</pre></details>`,
             )
             .join(""),
       )
@@ -856,165 +1458,237 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   function render() {
     document.documentElement.lang = t("en", "zh-CN");
+    $("nav").setAttribute("aria-label", t("Navigation", "主导航"));
     $("nav").innerHTML = Object.entries(tabs())
       .map(([k, [label]]) =>
         btn(
           k,
-          `<svg viewBox="0 0 24 24"><path d="${icons[k]}"/></svg>${label}`,
+          icon(k) + label,
           k === page ? "active" : "",
           k === page ? 'aria-current="page"' : "",
         ),
       )
       .join("");
-    $("eyebrow").textContent = "LumaSync  /  " + t("Studio", "工作室");
-    $("title").textContent = tabs()[page][1];
-    $("panel").innerHTML = {
-      groups,
-      lights,
-      timeline,
-      scenes,
-      devices,
-      settings,
-    }[page]();
+    $("eyebrow").textContent = "LumaSync";
+    $("title").textContent = panelView
+      ? t("Handheld link", "主控联动")
+      : tabs()[page][1];
+    $("panel").innerHTML = { devices, lights, timeline, scenes, settings }[
+      page
+    ]();
     connection();
     monitor();
   }
   function read(id) {
     const el = $(id);
     if (!el.checkValidity()) {
+      const section = el.closest("details");
+      if (section) section.open = true;
       el.reportValidity();
-      throw Error(t("Check input", "请检查输入"));
+      throw Error(t("Check the highlighted value.", "请检查标出的数值。"));
     }
     if (el.type === "checkbox") return el.checked;
-    if (el.type === "number" || el.type === "range")
-      return el.value === "" ? undefined : Number(el.value);
-    return el.value.trim();
+    return ["range", "number"].includes(el.type)
+      ? Number(el.value)
+      : el.value.trim();
   }
-  function updateLevel(key, v) {
-    const g = state.groups[key];
-    if (g.mode === "M")
-      g.manual = Luma.clamp(-v, ...Luma.bounds(state.settings));
-    else g.fec = Luma.clamp(v, -128, 127);
-    $("read-" + key).textContent =
-      g.mode === "M" ? power(g.manual) : fec(g.fec);
-    $("level-" + key).value = g.mode === "M" ? -g.manual : g.fec;
+  function navigate(id) {
+    page = id;
+    presets.cancel();
+    render();
+    document.querySelector("main").scrollTop = 0;
   }
-  document.addEventListener("input", (e) => {
-    const el = e.target,
-      [prefix, k] = el.id.split("-");
-    if (prefix === "level") {
-      updateLevel(k, Number(el.value));
-      save();
+  function status(message) {
+    receipt = message;
+    if ($("feedback")) {
+      $("feedback").hidden = !message;
+      $("feedback").textContent = message;
     }
-    if (prefix === "l" && el.type === "range") {
-      state.light[k] = Number(el.value);
-      $("out-" + el.id).textContent = el.value;
-      $("glow").style.setProperty("--glow", glow(state.light));
-      save();
+  }
+  function stageStep() {
+    const values = {
+      ...state.light,
+      fade: read("fade"),
+      wait: read("wait"),
+      ms: Math.round(read("st-seconds") * 1000),
+    };
+    for (const key of Object.keys(Luma.lightDefaults))
+      if ($("st-" + key)) values[key] = read("st-" + key);
+    return values;
+  }
+  document.addEventListener("input", ({ target: el }) => {
+    const [prefix, key] = el.id.split("-");
+    if (
+      prefix === "l" &&
+      binding &&
+      ["mask", "gid", "mode"].includes(key) &&
+      Number(el.value) !== binding.output[key]
+    )
+      stopFollowing();
+    if (el.type === "range") {
+      $("out-" + el.id).textContent = displayValue(el.id, el.value);
+      if (prefix === "l") editLight(key, Number(el.value));
     }
     if (el.id === "scene") {
       scene = el.value;
       presets.cancel();
     }
   });
-  document.addEventListener("change", async (e) => {
-    const el = e.target,
-      [prefix, k] = el.id.split("-");
+  async function importFile(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const keys = input.id === "key-file";
     try {
+      const data = JSON.parse(await file.text());
+      if (keys) link.keys.import(data);
+      else {
+        if (
+          !["include", "exclude"].includes(data.scope) ||
+          !["ble", "serial"].includes(data.kind)
+        )
+          throw Error();
+        if (data.kind === "serial" && !link.serial) throw Error();
+        if (data.kind === "ble" && (!data.service || !data.write))
+          throw Error();
+        profile = "Bridge";
+        kind = data.kind;
+        link.keys.clear();
+        form = { scope: data.scope, loaded: true };
+        for (const k of ["service", "write", "notify", "path"])
+          if (typeof data[k] === "string") form[k] = data[k];
+      }
+      render();
+    } catch {
+      throw Error(
+        keys
+          ? t("Invalid key file", "密钥文件格式不正确")
+          : t(
+              "This file does not describe a controller connection supported on this device.",
+              "此文件未提供适用于本机的控制器连接资料。",
+            ),
+      );
+    } finally {
+      input.value = "";
+    }
+  }
+  document.addEventListener("change", async ({ target: el }) => {
+    const [prefix, key] = el.id.split("-");
+    try {
+      if (el.id === "panel-group") {
+        panelGroup = Number(el.value);
+        stopFollowing();
+        receipt = "";
+        render();
+        return;
+      }
       if (el.id === "share") {
         if (!el.checked) {
           shared.share(false);
           return;
         }
         el.checked = false;
-        ask(
+        return ask(
           t(
-            "Allow local CLI requests to write to this bridge?",
-            "允许本机 CLI 向该桥接设备写入？",
+            "Allow commands from this computer to control the light until you disconnect?",
+            "允许本机命令行在本次连接期间控制灯光？",
           ),
           () => {
             shared.share(true);
-            render();
+            el.checked = true;
           },
         );
-        return;
       }
-      if (el.id === "key-file") {
-        const file = el.files[0];
-        if (!file) return;
-        try {
-          if (file.size > 4096) throw Error();
-          link.keys.import(JSON.parse(await file.text()));
-        } catch {
-          throw Error(t("Invalid key file", "密钥文件格式无效"));
-        } finally {
-          el.value = "";
+      if (el.type === "file") return await importFile(el);
+      if (prefix === "s") {
+        state.settings[key] = read(el.id);
+        if (key === "language") {
+          receipt = "";
+          issue = "";
         }
-      } else if (el.id === "shot-group") {
-        selected = read(el.id);
-        return;
-      } else if (prefix === "s") {
-        state.settings[k] = read(el.id);
-        Luma.applyLimits(state);
-        if (k === "standardOnly") receiver = new Luma.Receiver();
+        save();
+        render();
       } else if (prefix === "l") {
-        state.light[k] = read(el.id);
-        save();
-        return;
-      } else if (prefix === "lamp" || prefix === "enabled") {
-        state.groups[k][prefix] = el.checked;
-        save();
-        return;
-      } else if (el.id === "active") state.active = Number(el.value);
-      else if (el.id === "kind") {
-        kind = el.value;
-        profile = "Bridge";
+        editLight(key, read(el.id));
+      } else if (prefix === "st" || el.id === "fade" || el.id === "wait") {
+        if (el.validity.valid) draft = stageStep();
+      } else if (el.id === "profile" || el.id === "kind") {
+        if (el.id === "kind") kind = el.value;
+        profile = el.id === "profile" ? el.value : "Bridge";
         link.keys.clear();
-      } else if (el.id === "profile") {
-        profile = el.value;
-        link.keys.clear();
-      } else return;
-      save();
-      render();
+        form = { manual: true };
+        render();
+      } else if (
+        ["scope", "path", "service", "write", "notify"].includes(el.id)
+      )
+        form[el.id] = read(el.id);
     } catch (err) {
-      toast(err.message);
+      toast(explain(err));
     }
   });
-  async function send(frame, confirm = false) {
-    const session = link.kind,
-      codec = link.codec,
-      target = link.profile;
+  async function send(frame, confirmText) {
+    const current = link.codec,
+      session = link.profile;
     const perform = async () => {
-      if (
-        session !== link.kind ||
-        codec !== link.codec ||
-        target !== link.profile ||
-        !link.ready
-      )
-        throw Error(t("Connection changed", "连接已变化"));
-      if (target === "Bridge") record("TX · " + Wire.hex(frame));
-      else record("TX · " + frame.length + " bytes");
-      await link.send(frame);
-      toast(
-        session === "mock"
-          ? t("Simulator replied", "模拟器已响应")
-          : t("Write requested", "已请求写入"),
-      );
+      if (!link.ready || current !== link.codec || link.profile !== session)
+        throw Error("Connection changed");
+      if (busy) throw Error("Device busy");
+      busy = true;
+      status(t("Sending…", "正在发送…"));
+      try {
+        if (!link.bridge) {
+          record("TX · " + frame.length + " bytes");
+          await link.send(frame);
+          toast(t("Send requested.", "已请求发送。"));
+        } else {
+          // Applying a white-light setting replaces an older unsent dial
+          // value. A dial turn after this click still follows the manual write.
+          if (frame[1] === 177) pending = draftOwner = null;
+          if (panelWrite) await panelWrite;
+          while (link.pending) {
+            if (!(await link.pending.done)) throw Error("No controller reply");
+          }
+          if (!link.ready || link.codec !== current)
+            throw Error("Connection changed");
+          record("TX · " + Wire.hex(frame));
+          let message;
+          if (!link.hasReplies) {
+            await link.send(frame);
+            message = t("Send requested.", "已请求发送。");
+          } else {
+            const r = await link.request(frame);
+            if (r.cmd === 177) target = frame.slice(3, 5).join();
+            message =
+              r.cmd === 185
+                ? t(
+                    "Controller replied. Saved steps: ",
+                    "控制器已响应，设备上的步骤数为 ",
+                  ) + r.info.count
+                : t(
+                    "Controller acknowledged the command.",
+                    "控制器已收到指令。",
+                  );
+          }
+          status(message);
+          toast(message);
+        }
+      } catch (error) {
+        const message = explain(error);
+        if (link.codec === current) {
+          pending = null;
+          status(message);
+        }
+        throw error;
+      } finally {
+        busy = false;
+        if (pending) forward();
+        if (page === "devices" && link.bridge && link.status) render();
+      }
     };
-    if (confirm)
-      ask(
-        t("Send to ", "确认发送至 ") +
-          session +
-          " / " +
-          target +
-          "?\n" +
-          Wire.hex(frame),
-        perform,
-      );
+    if (confirmText) ask(confirmText, perform);
     else await perform();
   }
   function preset(action, name) {
-    presets.request(name, action, state);
+    presets.request(name, action, { ...state, light: displayedLight() });
     const exists = state.scenes.some((s) => s.name === name.trim());
     const verb =
       action === "delete"
@@ -1022,97 +1696,77 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         : exists
           ? t("Overwrite", "覆盖")
           : t("Save", "保存");
-    ask(verb + " “" + name.trim() + "” ?", () => {
+    ask(verb + " “" + name.trim() + "”" + t("?", "？"), () => {
       presets.confirm(state);
       scene = "";
       save();
       render();
+      toast(
+        action === "delete"
+          ? t("Scene deleted", "已删除场景")
+          : t("Scene saved on this device", "场景已保存在本机"),
+      );
     });
   }
-  async function action(id) {
-    const [op, k, v] = id.split("-"),
-      c = link.codec;
-    if (Object.hasOwn(icons, id)) {
-      page = id;
-      presets.cancel();
-      window.scrollTo(0, 0);
-      render();
-      return;
+  async function startConnection() {
+    issue = "";
+    inspection = null;
+    events.length = 0;
+    target = null;
+    receipt = "";
+    try {
+      if (setup) {
+        for (const key of ["scope", "path", "service", "write", "notify"])
+          if ($(key)) form[key] = read(key);
+        await link.connect({ kind, profile, ...form });
+      } else await link.connect({ kind: "ble", profile: "Nearby" });
+    } catch (err) {
+      issue = explain(err);
     }
-    if (id === "enable") state.settings.continuous = true;
-    else if (id === "reset")
-      return ask(
-        t(
-          "Reset preferences, groups and current program? Saved scenes are kept.",
-          "重置偏好、分组和当前程序？保留已保存场景。",
-        ),
-        async () => {
-          shared?.share(false);
-          await link.close();
-          profile = "Bridge";
-          kind = "ble";
-          receiver = new Luma.Receiver();
-          state = Luma.restore({ scenes: state.scenes });
-          stepIndex = -1;
-          save();
-          render();
-        },
-      );
-    else if (op === "mode") {
-      state.groups[k].mode = v;
-      Luma.applyLimits(state);
-    } else if (op === "plus" || op === "minus") {
-      updateLevel(k, Number($("level-" + k).value) + (op === "plus" ? 1 : -1));
-      save();
-      return;
-    } else if (op === "tcm") {
-      const result = receiver.tcm(
-        k,
-        Luma.bounds(state.settings)[1],
-        state.settings.third,
-      );
-      if (result == null)
-        return toast(
-          t("No main exposure for this group", "此组尚无有效主曝光"),
-        );
-      Object.assign(state.groups[k], { manual: result, mode: "M" });
-    } else if (id === "shot") {
-      const shot = receiver.receive(
-        selected,
-        {
-          standard: read("standard"),
-          direct: read("direct"),
-          phase: read("shot-phase"),
-          cameraApplied: read("applied"),
-          fec: state.groups[selected].fec,
-        },
-        state.settings.standardOnly,
-      );
-      save();
-      $("result").textContent = shot
-        ? selected + " · " + shot.path + " · " + shot.energy
-        : t("No applicable command", "没有可用指令");
-      return;
-    } else if (id === "connect") {
-      const value = (id) => ($(id) ? read(id) : "");
-      await link.connect({
-        kind,
-        profile,
-        scope: value("scope"),
-        service: value("service"),
-        write: value("write"),
-        notify: value("notify"),
-        path: value("path"),
-      });
-    } else if (id === "disconnect") {
+    render();
+    document.querySelector("main").scrollTop = 0;
+  }
+  async function action(id) {
+    const [op, k] = id.split("-"),
+      c = link.codec;
+    if (id === "handheld" || op === "panel" || op === "pick" || id === "follow")
+      return panelAction(id, k);
+    if (Object.hasOwn(tabs(), id)) {
+      panelView = false;
+      return navigate(id);
+    }
+    if (id === "setup" || id === "back") {
+      panelView = false;
+      setup = id === "setup";
+      issue = "";
+      inspection = null;
+      if (!setup) link.keys.clear();
+      return navigate("devices");
+    }
+    if (id === "automatic") setup = false;
+    if (["discover", "automatic", "connect"].includes(id))
+      return startConnection();
+    if (id === "disconnect" || id === "again") {
+      const retry = link.profile !== "Nearby" && !link.ready;
+      stopFollowing();
       shared?.share(false);
       await link.close();
-      kind = "ble";
-      profile = "Bridge";
-    } else if (op === "choose") {
-      link.choose(Number(k));
-      return;
-    } else if (id === "keys") {
+      setup = retry;
+      issue = "";
+      receipt = "";
+      target = null;
+      events.length = 0;
+      if (id === "again") return startConnection();
+      return navigate("devices");
+    }
+    if (op === "choose") return link.choose(Number(k));
+    if (id === "adjust") {
+      state.settings.continuous = true;
+      save();
+      return navigate("lights");
+    }
+    if (id === "enable") state.settings.continuous = true;
+    else if (id === "keys") {
       try {
         link.keys.import({ netKey: read("netKey"), appKey: read("appKey") });
       } finally {
@@ -1131,67 +1785,121 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               data: Wire.parse(read("data")),
             })
           : Lighting.validatedBody(profile, Wire.parse(read("body")));
-      return send(frame, true);
-    } else if (id === "global")
-      return send(c.encode(176, [read("bits"), read("mask")]));
-    else if (id === "query") return send(c.encode(182, []));
-    else if (["light", "color", "pulse"].includes(id)) {
-      for (const k of Object.keys(Luma.lightDefaults))
-        state.light[k] = read("l-" + k);
-      save();
       return send(
-        id === "light"
-          ? c.light(state.light)
-          : c.color(state.light, id === "pulse"),
-        id === "pulse",
+        frame,
+        t("Send to ", "确认发送至 ") + deviceName() + "?\n" + Wire.hex(frame),
       );
+    } else if (id === "query")
+      return send(c.encode(182, link.detected ? [0] : []));
+    else if (id === "global")
+      return send(
+        c.encode(176, [read("bits"), read("mask")]),
+        t("Change the controller’s active outputs?", "更改控制器启用的输出？"),
+      );
+    else if (["light", "color", "pulse"].includes(id)) {
+      for (const key of Object.keys(Luma.lightDefaults))
+        if ($("l-" + key)) state.light[key] = read("l-" + key);
+      preferGroupA = false;
+      save();
+      const l = state.light;
+      if (id === "light") return send(c.light(l));
+      const confirmText =
+        id === "pulse"
+          ? t(
+              "Trigger one light pulse on the current output?",
+              "向当前输出发送一次灯光脉冲？",
+            )
+          : target !== [l.mask, l.gid].join()
+            ? t(
+                "Output not confirmed. Send to the controller’s current output anyway?",
+                "尚未确认输出。仍要向控制器当前选中的灯发送颜色？",
+              )
+            : "";
+      return send(c.color(l, id === "pulse"), confirmText);
     } else if (id === "sync")
       return send(
         c.encode(181, [
           ...Wire.le(read("pulse-ms") / 5),
           ...["peak", "peak-cct", "base", "base-cct", "flags"].map(read),
         ]),
+        t("Apply pulse settings?", "应用脉冲设置？"),
       );
-    else if (id === "new-step") stepIndex = -1;
-    else if (op === "step") stepIndex = Number(k);
-    else if (id === "save-step") {
-      const st = { fade: read("fade"), wait: read("wait") };
-      for (const key of [
-        "ms",
-        "mask",
-        "gid",
-        "mode",
-        "dim",
-        "cct",
-        "hue",
-        "sat",
-        "fx",
-        "variant",
-      ])
-        st[key] = read("st-" + key);
+    else if (id === "new-step" || op === "step") {
+      stepIndex = id === "new-step" ? -1 : Number(k);
+      draft = null;
+    } else if (id === "save-step") {
       const i = stepIndex < 0 ? state.steps.length : stepIndex;
-      state = Luma.withStep(state, i, st);
+      state = Luma.withStep(state, i, stageStep());
       stepIndex = i;
+      draft = null;
+      toast(t("Saved to draft", "已保存到序列草稿"));
+      document.querySelector("main").scrollTop = 0;
     } else if (id === "remove-step")
-      return ask(t("Remove step ", "移除步骤 ") + (stepIndex + 1) + "?", () => {
-        state.steps.splice(stepIndex, 1);
-        stepIndex = -1;
-        save();
-        render();
-      });
+      return ask(
+        t("Remove ", "删除") + stepLabel(stepIndex) + t("?", "？"),
+        () => {
+          state.steps.splice(stepIndex, 1);
+          stepIndex = -1;
+          draft = null;
+          save();
+          render();
+        },
+      );
     else if (id === "write-step")
-      return send(c.step(state.steps[stepIndex], stepIndex));
-    else if (op === "op") return send(c.transport(Number(k)));
+      return send(
+        c.step(state.steps[stepIndex], stepIndex),
+        t("Overwrite this step on the controller?", "覆盖控制器上对应的步骤？"),
+      );
+    else if (id === "upload") {
+      const steps = state.steps.map((s, i) => c.step(s, i));
+      return ask(
+        t(
+          "Overwrite matching controller steps? Other steps will stay in place.",
+          "覆盖控制器上对应的步骤？其他步骤会保留。",
+        ),
+        async () => {
+          for (const [i, frame] of steps.entries()) {
+            if (link.codec !== c) throw Error("Connection changed");
+            try {
+              await send(frame);
+            } catch (error) {
+              throw Error(stepLabel(i) + " · " + explain(error));
+            }
+          }
+          status(t("All steps acknowledged.", "控制器已收到全部步骤。"));
+        },
+      );
+    } else if (op === "op")
+      return send(
+        c.transport(Number(k)),
+        k === "1"
+          ? t(
+              "Play the program stored on your controller now?",
+              "现在播放控制器上保存的程序？",
+            )
+          : "",
+      );
     else if (id === "save") return preset("save", read("scene"));
     else if (["delete", "replace"].includes(op))
       return preset(op === "delete" ? "delete" : "save", state.scenes[k].name);
     else if (op === "load") {
       presets.cancel();
       const s = state.scenes[k];
+      stopFollowing();
+      preferGroupA = false;
       scene = s.name;
       stepIndex = -1;
-      state = Luma.applyLimits({ ...state, ...Luma.snapshot(s) });
-      toast(t("Scene loaded locally", "已载入本地场景"));
+      draft = null;
+      status("");
+      state = Luma.applyLimits({
+        ...state,
+        light: { ...s.light },
+        steps: Luma.snapshot(s).steps,
+      });
+      state.settings.continuous = true;
+      save();
+      navigate("lights");
+      return toast(t("Draft loaded.", "已载入草稿。"));
     }
     save();
     render();
@@ -1200,18 +1908,35 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const button = e.target.closest("[data-action]");
     origin = button?.getBoundingClientRect();
     const id = button?.dataset.action;
-    if (id) action(id).catch((err) => toast(err.message));
+    if (id) action(id).catch((error) => toast(explain(error)));
   });
-  window.addEventListener("pagehide", () => link.keys.clear());
+  window.addEventListener("pagehide", () => {
+    stopFollowing();
+    panel.close();
+    link.close();
+  });
   if (window.SharedStudio) {
     shared = new SharedStudio(
-      () => ({ ...state, history: receiver.history }),
+      () => ({ ...state, history }),
       (incoming) => {
         const prior = state,
-          { history, ...studio } = incoming;
+          { history: recent, ...studio } = incoming;
         state = Luma.restore(studio);
-        receiver = new Luma.Receiver(history);
-        if (stepIndex >= state.steps.length) stepIndex = -1;
+        if (JSON.stringify(prior.light) !== JSON.stringify(state.light))
+          draftOwner = null;
+        if (
+          ["mask", "gid", "mode"].some(
+            (key) => prior.light[key] !== state.light[key],
+          )
+        ) {
+          preferGroupA = false;
+          stopFollowing();
+        }
+        history = recent;
+        if (stepIndex >= state.steps.length) {
+          stepIndex = -1;
+          draft = null;
+        }
         if (JSON.stringify(state) !== JSON.stringify(prior)) {
           if ($("dialog").open) cancel();
           render();
@@ -1219,7 +1944,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       },
       (msg) => {
         record(msg);
-        toast(msg);
+        if (msg.startsWith("CLI · TX ")) {
+          target = null;
+          return;
+        }
+        toast(
+          msg === "Conflict · refreshed"
+            ? t(
+                "Settings changed elsewhere. Showing the latest values.",
+                "其他窗口修改了设置，已显示最新内容。",
+              )
+            : explain(msg),
+        );
       },
       link,
     );

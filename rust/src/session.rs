@@ -48,6 +48,8 @@ pub struct Session {
 struct Bridge {
     owner: String,
     scope: Scope,
+    #[serde(default)]
+    detected: bool,
     updated: u64,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,6 +92,7 @@ struct UiRequest {
     simulate: Vec<String>,
     owner: Option<String>,
     scope: Option<Scope>,
+    detected: bool,
     receipt: Option<Receipt>,
     release: bool,
 }
@@ -119,6 +122,13 @@ impl Session {
     }
     pub fn connected_scope(&self) -> Option<Scope> {
         self.bridge.as_ref().map(|b| b.scope)
+    }
+    pub fn query_payload(&self) -> &'static [u8] {
+        if self.bridge.as_ref().is_some_and(|b| b.detected) {
+            &[0]
+        } else {
+            &[]
+        }
     }
     pub fn queue(&mut self, scope: Scope, frame: &[u8]) -> Result<Value> {
         scope.host(frame)?;
@@ -165,6 +175,7 @@ impl Session {
         self.bridge = Some(Bridge {
             owner: owner.clone(),
             scope,
+            detected: req.detected,
             updated: now(),
         });
         if let Some(d) = &mut self.delivery {

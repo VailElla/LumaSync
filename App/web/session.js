@@ -49,7 +49,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.replace = replace;
       this.report = report;
       this.link = link;
-      this.frames = [];
       this.sharing = false;
       this.busy = false;
     }
@@ -61,56 +60,38 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.changed = true;
       this.schedule();
     }
-    simulate(frame) {
-      this.frames.push(Wire.hex(frame));
-      this.save();
-    }
     share(enabled) {
       this.release = this.sharing && !enabled;
       this.sharing = enabled;
       this.schedule(0);
     }
-    receive(r) {
-      if (!this.pending || !r.cmd) return;
-      const { cmd, id } = this.pending;
-      if (
-        (cmd === r.cmd && r.ack) ||
-        (cmd === 182 && r.cmd === 185 && r.payload)
-      ) {
-        const reply = r.ack
-          ? [240, r.cmd]
-          : this.link.codec.encode(r.cmd, r.payload);
-        this.receipt = {
-          id,
-          status: "acknowledged",
-          response: Wire.hex(reply),
-        };
-        this.pending = null;
+    deliver(d) {
+      const codec = this.link.codec;
+      const receipt = (status, response) => {
+        if (!this.sharing || this.link.codec !== codec) return;
+        this.receipt = { id: d.id, status, response };
         this.schedule(0);
-      }
-    }
-    async deliver(d) {
-      if (
-        !this.sharing ||
-        !this.link.ready ||
-        this.link.kind === "mock" ||
-        this.link.profile !== "Bridge"
-      ) {
-        this.receipt = { id: d.id, status: "failed" };
+      };
+      if (!this.sharing || !this.link.bridge || this.link.pending) {
+        receipt("failed");
         return;
       }
       const bytes = Wire.parse(d.tx);
-      this.pending = { id: d.id, cmd: bytes[1] };
-      try {
-        await this.link.send(bytes);
-        if (this.pending?.id === d.id)
-          this.receipt = { id: d.id, status: "written" };
-        this.report("CLI · TX " + d.tx);
-      } catch {
-        this.pending = null;
-        this.receipt = { id: d.id, status: "failed" };
-        this.report("CLI · write failed");
-      }
+      this.link
+        .request(bytes, 3000, () => receipt("written"))
+        .then(
+          (r) => {
+            receipt(
+              "acknowledged",
+              Wire.hex(r.ack ? [240, r.cmd] : codec.encode(r.cmd, r.payload)),
+            );
+          },
+          (e) => {
+            if (e.message !== "No controller reply") receipt("failed");
+            this.report(e.message);
+          },
+        );
+      this.report("CLI · TX " + d.tx);
     }
     async sync() {
       if (this.busy) {
@@ -123,12 +104,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const req = {
         since: this.revision,
         changes: this.base ? edits(this.base, start) : [],
-        simulate: this.frames.splice(0, 64),
       };
       if (this.sharing || this.release) {
         Object.assign(req, {
           owner,
-          scope: this.link.codec.scope,
+          scope: this.link.codec?.scope,
+          detected: this.link.detected,
           release: this.release,
           receipt: this.receipt,
         });
@@ -151,10 +132,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             else this.report("Conflict · refreshed");
           }
           if (!same(current, r.state)) this.replace(r.state);
-          if (!this.frames.length && this.link.kind === "mock")
-            this.link.sim.state = r.simulator;
         }
-        if (r.delivery) await this.deliver(r.delivery);
+        if (r.delivery) this.deliver(r.delivery);
         this.error = null;
       } catch (e) {
         if (this.sharing) this.share(false);
@@ -166,11 +145,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       } finally {
         this.busy = false;
         this.schedule(
-          this.changed || this.receipt || this.frames.length
-            ? 30
-            : this.sharing
-              ? 320
-              : 1100,
+          this.changed || this.receipt ? 30 : this.sharing ? 320 : 1100,
         );
       }
     }

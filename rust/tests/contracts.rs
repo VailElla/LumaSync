@@ -720,3 +720,53 @@ fn json_operations_share_domain_bounds_and_checksum_vectors() {
         json!([1, 2, 3, 4, 5, 1])
     );
 }
+
+#[test]
+fn panel_input_is_independent_of_telemetry_and_output() {
+    use lumasync::wire::panel_event;
+    for (v, seq, power, cct, changed) in [
+        ("f0be080102010a01052e0712", 1, true, 46, 7),
+        ("f0be080102020a01054104eb", 2, true, 65, 4),
+        ("f0be080102030a000541016c", 3, false, 65, 1),
+    ] {
+        let bytes = parse(v).unwrap();
+        assert_eq!(
+            panel_event(&bytes).unwrap(),
+            json!({"model":2,"seq":seq,"group":10,"on":power,"dim":5,"cct":cct,"changed":changed})
+        );
+        assert!(Scope::Include.host(&bytes).is_err());
+        for bit in 0..96 {
+            let mut damaged = bytes.clone();
+            damaged[bit / 8] ^= 1 << (bit % 8);
+            assert!(panel_event(&damaged).is_err());
+        }
+    }
+    for (i, value) in [
+        (0, 2),
+        (1, 0),
+        (1, 6),
+        (3, 16),
+        (4, 2),
+        (5, 101),
+        (6, 17),
+        (6, 101),
+        (7, 0),
+        (7, 8),
+    ] {
+        let mut body = [1, 2, 0, 10, 1, 5, 46, 7];
+        body[i] = value;
+        assert!(panel_event(&frame(Scope::Include, 0xbe, &body)).is_err());
+    }
+    for code in [0xb9, 0xba] {
+        assert!(panel_event(&frame(Scope::Include, code, &[0; 12])).is_err());
+    }
+    assert_eq!(
+        Scope::Include.encode(0xb6, &[0]).unwrap(),
+        parse("f0b60100d8").unwrap()
+    );
+    for sample in ["f0b106400a01052e0132", "f0b106400a0105410170"] {
+        let data = parse(sample).unwrap();
+        assert_eq!(Scope::Include.host(&data).unwrap().0, 0xb1);
+        assert!(Scope::Exclude.host(&data).is_err());
+    }
+}

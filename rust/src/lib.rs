@@ -70,6 +70,7 @@ pub fn evaluate(r: &Value) -> Result<Value> {
             r["id"].as_str().ok_or("Missing profile")?,
             &data()?,
         )?),
+        "panel" => panel_event(&data()?),
         "encode" => value(scope()?.encode(from(&r["cmd"])?, &data()?)?),
         "decode" => Ok(scope()?.decode(&data()?)?.web()),
         "light" => value(scope()?.encode(177, &light()?.b1())?),

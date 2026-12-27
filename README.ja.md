@@ -5,9 +5,9 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-照明制御の対象プラットフォーム **Windows · Android · iOS · macOS**
+定常光ライト制御アプリ · **Windows · Android · iOS · macOS**
 
-**0.1.1** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## インストール
 
@@ -18,7 +18,9 @@
 
 ## 初回接続
 
-初期状態ではシミュレータが有効で、実機なしで操作を試せます。実機のブリッジに接続する際は、コントローラの仕様に従って、先頭バイト `0xF0` を CRC-8 の計算に含めるかどうかを必ず選択してください。プロファイル A～E の仕様で未確定の項目は [Issue #2](https://github.com/VailElla/LumaSync/issues/2) をご覧ください。記載のプロファイルは機器との互換性を保証するものではありません。
+ライトと Bluetooth をオンにし、**Devices** で **Find nearby devices** を選び、照明コントローラーを指定します。**Read status** で応答を確認してから **Adjust light** で電源、明るさ、色温度を設定します。未接続時は端末内で下書きを編集できます。
+
+応答はコントローラーが指示を受信したことを示します。ライトへの直接接続と[手持ちコントローラーとの連携](docs/specs/PANEL-LINK.md)は実灯での検証が必要です。対応状況は [Issue #2](https://github.com/VailElla/LumaSync/issues/2) をご覧ください。
 
 ## アーキテクチャ
 

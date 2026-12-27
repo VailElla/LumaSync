@@ -16,6 +16,8 @@
 
 ---
 
+The [panel link](PANEL-LINK.md) defines a separate input connection. Its panel events must never be inferred from bridge status or broadcast echoes.
+
 ## 2. Host ↔ Coprocessor Serial Bridge (`SerialBridgeV1`)
 
 Used when an external BLE bridge or coprocessor interfaces with an embedded lighting controller host over UART.

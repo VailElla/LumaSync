@@ -5,9 +5,9 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-조명 제어 대상 플랫폼 **Windows · Android · iOS · macOS**
+지속광 조명 제어 앱 · **Windows · Android · iOS · macOS**
 
-**0.1.1** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 설치
 
@@ -18,7 +18,9 @@
 
 ## 처음 연결하기
 
-기본 모드는 시뮬레이터이므로 장비 없이도 기능을 시험할 수 있습니다. 실제 브리지에 연결하려면 컨트롤러 사양에 따라 CRC-8 계산에 첫 바이트 `0xF0`을 포함할지 반드시 선택하세요. 프로필 A–E의 미확정 사양은 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)에서 확인하세요. 프로필 목록은 기기 호환성을 보장하지 않습니다.
+조명과 블루투스를 켜고 **Devices**에서 **Find nearby devices**를 눌러 조명 컨트롤러를 선택하세요. **Read status**로 응답을 확인한 다음 **Adjust light**에서 전원, 밝기와 색온도를 설정하세요. 연결 전에는 기기에 초안을 저장할 수 있습니다.
+
+응답은 컨트롤러가 명령을 받았다는 뜻입니다. 조명 직접 연결과 [휴대용 컨트롤러 연동](docs/specs/PANEL-LINK.md)은 실제 조명으로 검증해야 합니다. 호환성은 [Issue #2](https://github.com/VailElla/LumaSync/issues/2)에서 확인하세요.
 
 ## 아키텍처
 

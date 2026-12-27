@@ -29,6 +29,10 @@ struct StudioApp: App {
     WindowGroup {
       StudioView()
         .preferredColorScheme(.dark)
+        #if os(iOS)
+        // The page owns all four safe areas, including the landscape sensor housing.
+        .ignoresSafeArea(.container)
+        #endif
         #if os(macOS)
         .frame(minWidth: 600, minHeight: 500)
         #endif
@@ -60,22 +64,30 @@ struct StudioView: NativeView {
 
 final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
   weak var view: WKWebView?
-  private lazy var radio = Radio { [weak self] event in
+  private lazy var radio = Radio { [weak self] event in self?.emit(event) }
+  private lazy var panel = Radio { [weak self] event in
+    var message = event
+    message["channel"] = "panel"
+    self?.emit(message)
+  }
+  private func emit(_ event: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: event),
       let json = String(data: data, encoding: .utf8) else { return }
-    self?.view?.evaluateJavaScript("window.lumaEvent(\(json))")
+    view?.evaluateJavaScript("window.lumaEvent(\(json))")
   }
   private let home = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web")!
 
   func makeWebView() -> WKWebView {
+    radio.counterpart = panel
+    panel.counterpart = radio
     let configuration = WKWebViewConfiguration()
     configuration.userContentController.add(self, name: "lighting")
     #if os(macOS)
     configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "desktop")
     #else
-    // transport.js uses the mobile user agent to hide the Mac-only serial adapter on iPad.
+    // Use the same responsive viewport on iPhone and iPad.
     configuration.defaultWebpagePreferences.preferredContentMode = .mobile
-    #if targetEnvironment(simulator)
+    #if os(iOS)
     if CommandLine.arguments.contains("--self-test") {
       configuration.websiteDataStore = .nonPersistent()
       try? FileManager.default.removeItem(at: selfTestReport)
@@ -83,6 +95,12 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     #endif
     #endif
     let web = WKWebView(frame: .zero, configuration: configuration)
+    #if os(iOS)
+    web.scrollView.contentInsetAdjustmentBehavior = .never
+    web.scrollView.bounces = false
+    web.isOpaque = false
+    web.backgroundColor = UIColor(red: 16.0/255, green: 18.0/255, blue: 22.0/255, alpha: 1)
+    #endif
     web.navigationDelegate = self
     web.uiDelegate = self
     view = web
@@ -92,6 +110,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   func close(_ web: WKWebView) {
     view = nil
     radio.close()
+    panel.close()
     #if os(macOS)
     web.configuration.userContentController.removeScriptMessageHandler(forName: "desktop", contentWorld: .page)
     #endif
@@ -104,17 +123,20 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     radio.close()
+    panel.close()
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard trusted(message), message.name == "lighting",
           let body = message.body as? [String: Any] else { return }
-    radio.handle(body)
+    let input = body["channel"] as? String == "panel"
+    (input ? panel : radio).handle(body)
   }
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     if action.targetFrame?.isMainFrame == true, action.request.url == home {
       radio.close()
+      panel.close()
       decisionHandler(.allow)
       return
     }
@@ -142,7 +164,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   }
   #endif
 
-  #if targetEnvironment(simulator)
+  #if os(iOS)
   private var selfTestReport: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("self-test.json")
@@ -150,29 +172,93 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard CommandLine.arguments.contains("--self-test") else { return }
+    var finalPage = "devices"
+    #if targetEnvironment(simulator)
+    finalPage = ["lights","timeline","scenes","settings","setup","handheld"].first {
+      CommandLine.arguments.contains("--show-" + $0)
+    } ?? "devices"
+    let landscape = CommandLine.arguments.contains("--landscape")
+    if let scene = webView.window?.windowScene {
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeLeft : .portrait)) {
+        print("Simulator orientation request: \($0.localizedDescription)")
+      }
+    }
+    #endif
     let script = """
       (() => {
         const click = id => document.querySelector('[data-action="'+id+'"]').click();
-        const result = {groups: document.querySelectorAll('.group').length};
-        click('shot'); click('tcm-A');
-        result.tcm = document.querySelector('#read-A').textContent;
-        click('devices'); click('query');
-        result.telemetry = document.querySelector('#monitor').textContent.includes('RX · B9');
-        click('lights');
-        if (document.querySelector('[data-action=enable]')) click('enable');
-        click('light'); click('color');
-        const log = document.querySelector('#monitor').textContent;
-        result.ack = log.includes('RX · B1 · ACK') && log.includes('RX · B2 · ACK');
-        click('timeline'); click('save-step');
+        const main = document.querySelector("main");
+        const nav = document.querySelector("nav");
+        const audit = {};
+        const check = (name) => {
+          const rect = main.getBoundingClientRect();
+          const tabs = nav.getBoundingClientRect();
+          const visible = [...document.querySelectorAll("button,input,select,summary")]
+            .filter(el => {
+              // WebKit can retain layout boxes for descendants of a collapsed disclosure.
+              const hidden = el.closest("details:not([open])");
+              if (hidden && !(el.tagName === "SUMMARY" && el.parentElement === hidden)) return false;
+              return el.getClientRects().length && el.offsetWidth;
+            });
+          const failures = [];
+          if (main.scrollWidth > main.clientWidth + 1) failures.push("page width");
+          if (tabs.bottom > innerHeight+1 || tabs.right > innerWidth+1 ||
+            (tabs.top < rect.bottom-1 && tabs.right > rect.left+1)) failures.push("navigation overlap");
+          for (const element of visible) {
+            const box = element.getBoundingClientRect();
+            const target = element.type === "checkbox" ? element.closest("label") : element;
+            if (box.left < -1 || box.right > innerWidth+1 ||
+                target.getBoundingClientRect().height < 43.9 ||
+                element.tagName === "BUTTON" && element.scrollWidth > element.clientWidth+1) {
+              failures.push((element.id || element.dataset.action || element.tagName) +
+                " " + Math.round(box.width) + "x" + Math.round(box.height));
+            }
+          }
+          main.scrollTop = main.scrollHeight;
+          const last = visible.filter(el => main.contains(el)).at(-1);
+          if (last && last.getBoundingClientRect().bottom > rect.bottom+1) {
+            failures.push("inaccessible " + (last.id || last.dataset.action || last.tagName) +
+              " at " + last.getBoundingClientRect().bottom + " of " + rect.bottom);
+          }
+          main.scrollTop = 0;
+          audit[name] = failures;
+        };
+        check("home");
+        const result = {
+          size: [innerWidth,innerHeight], audit,
+          discovery: !!document.querySelector('[data-action=discover]'),
+          disconnected: !document.querySelector('[data-action=light]'),
+          nativeRadio: !!window.webkit.messageHandlers.lighting && !window.webkit.messageHandlers.desktop
+        };
+        click('setup'); check("controller");
+        document.getElementById("manual").open = true; check("custom");
+        click('back'); click('handheld'); check("panel");
+        result.panel = !!document.querySelector('[data-action=panel-scan]');
+        click('back'); click('lights'); check('disconnected'); click('enable'); check('adjust');
+        const dim = document.getElementById('l-dim');
+        dim.value = '37';
+        dim.dispatchEvent(new Event('input', {bubbles:true}));
+        result.noOutput = !document.querySelector('[data-action=light]');
+        click('timeline'); click('save-step'); check('sequence');
         result.steps = document.querySelectorAll('.timeline button').length;
-        click('settings'); result.legal = document.querySelectorAll('details').length;
-        result.ok = result.groups === 6 && result.tcm === '1/16' && result.telemetry && result.ack &&
-          result.steps === 1 && result.legal > 0 && !!window.webkit.messageHandlers.lighting &&
-          !window.webkit.messageHandlers.desktop;
+        click('scenes'); check('scenes');
+        const scene = document.getElementById('scene');
+        scene.value = 'On-device check';
+        click('save');
+        result.confirm = document.getElementById('dialog').open;
+        document.getElementById('confirm').click();
+        click('load-0');
+        result.draft = document.getElementById('l-dim').value;
+        click('settings'); check('settings'); result.legal = document.querySelectorAll('details').length;
+        click('devices');
+        if ('\(finalPage)' !== 'devices') click('\(finalPage)');
+        document.getElementById("toast").hidden=true;
+        result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.panel &&
+          result.noOutput && result.steps === 1 && result.confirm && result.draft === '37' && result.legal > 0;
         return JSON.stringify(result);
       })()
       """
-    webView.callAsyncJavaScript("await globalThis.lumaReady; return " + script.trimmingCharacters(in: .whitespacesAndNewlines), arguments: [:], in: nil, in: .page) { response in
+    webView.callAsyncJavaScript("await globalThis.lumaReady; await new Promise(resolve => setTimeout(resolve,900)); return " + script.trimmingCharacters(in: .whitespacesAndNewlines), arguments: [:], in: nil, in: .page) { response in
       let result: Any?, error: Error?
       switch response {
       case .success(let value): result = value; error = nil

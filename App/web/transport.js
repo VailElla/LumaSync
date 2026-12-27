@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 globalThis.lumaReady = globalThis.lumaReady.then(() => {
   "use strict";
-  const {
-    profiles,
-    MockTransport,
-    ResponseStream,
-    SerialBridgeV1,
-    hex,
-    parse,
-  } = Wire;
+  const { profiles, ResponseStream, SerialBridgeV1, hex, parse } = Wire;
   const native =
     window.AndroidBridge || window.webkit?.messageHandlers?.lighting;
   const uuid = (s) => {
@@ -32,51 +25,92 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return Luma.rust("profile", { id, data: body });
     throw Error("Unsupported packet");
   }
+  const channels = new Map();
+  window.lumaEvent = (e) => channels.get(e.channel || "light")?.event(e);
   class Link {
-    constructor(onEvent) {
+    constructor(onEvent, channel = "light") {
+      this.channel = channel;
+      channels.set(channel, this);
+      this.post = (message) => post({ ...message, channel });
       this.onEvent = onEvent;
       this.keys = new Wire.MeshKeys();
       this.native = !!native;
-      this.serial =
-        !!navigator.serial ||
-        (this.native &&
-          !window.AndroidBridge &&
-          !/iPhone|iPad|Mobile/.test(navigator.userAgent));
-      this.mock();
-      window.lumaEvent = (e) => this.event(e);
+      this.serial = this.native
+        ? !!window.webkit?.messageHandlers?.desktop
+        : !!navigator.serial;
+      this.idle();
     }
     setCodec(scope) {
       this.codec = new SerialBridgeV1(scope);
       this.stream = new ResponseStream(this.codec);
     }
-    mock() {
-      this.setCodec("include");
-      this.sim = new MockTransport(this.codec);
-      this.kind = "mock";
-      this.ready = true;
-      this.profile = "Bridge";
+    idle() {
+      clearTimeout(this.timer);
+      this.pending?.fail(Error("Disconnected"));
+      this.kind = "idle";
+      this.detected = false;
+      this.ready = false;
+      this.codec = this.stream = this.status = null;
+      this.profile = this.name = "";
       this.devices = [];
+      this.scanning = this.connecting = false;
+    }
+    get bridge() {
+      return this.ready && this.profile === "Bridge";
+    }
+    get output() {
+      return this.bridge && (!this.detected || !!this.status);
+    }
+    connectingNow() {
+      this.connecting = true;
+      this.scanning = false;
+      this.timer = setTimeout(
+        () => this.event({ type: "error", text: "Connection timed out" }),
+        15000,
+      );
+      this.onEvent({ type: "connecting" });
     }
     async close() {
       const { reader, port, device } = this;
       this.keys.clear();
-      if (this.native && this.kind !== "mock") post({ op: "close" });
+      if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
-      this.mock();
+      this.idle();
       device?.gatt?.disconnect();
       if (reader) await reader.cancel().catch(() => {});
       if (port) await port.close().catch(() => {});
     }
     event(e) {
-      if (e.type === "error" || e.type === "closed") {
-        this.ready = false;
-        this.keys.clear();
+      if (this.kind === "idle") return;
+      if (e.type === "error" || e.type === "closed" || e.type === "inspected") {
+        const name = this.name;
+        this.close();
+        this.onEvent({ ...e, name });
+        return;
       }
-      if (e.type === "ready") this.ready = true;
-      if (e.type === "found" && !this.devices.some((d) => d.id === e.id))
+      if (e.type === "ready") {
+        if (this.profile === "Nearby") {
+          if (!e.detected) return;
+          this.detected = true;
+          this.profile = "Bridge";
+          this.hasReplies = true;
+          this.setCodec("include");
+        }
+        clearTimeout(this.timer);
+        this.ready = true;
+        this.scanning = this.connecting = false;
+      }
+      if (e.type === "scanEnd") this.scanning = false;
+      if (e.type === "found") {
+        if (!this.scanning || this.devices.some((d) => d.id === e.id)) return;
+        // A device may advertise its address in place of a friendly name.
+        if (/^(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}$/i.test(e.name)) e.name = "";
         this.devices.push(e);
+      }
       if (e.type === "data") {
-        if (this.profile === "Bridge") this.receive(parse(e.hex));
+        if (this.profile === "Panel") {
+          if (this.ready) this.onEvent({ type: "input", bytes: parse(e.hex) });
+        } else if (this.profile === "Bridge") this.receive(parse(e.hex));
         else
           this.onEvent({
             type: "notice",
@@ -87,14 +121,57 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.onEvent(e);
     }
     receive(bytes) {
-      for (const r of this.stream.push(bytes))
+      if (!this.bridge) return;
+      for (const r of this.stream.push(bytes)) {
+        this.pending?.accept(r);
         this.onEvent({ type: "rx", result: r });
+      }
+    }
+    // The controller can acknowledge a command without confirming actual light output.
+    // Keep just one unlabelled ACK in flight across the UI and the desktop CLI.
+    request(frame, timeout = 3000, written) {
+      if (!this.bridge || this.pending)
+        return Promise.reject(Error("Device unavailable or busy"));
+      // An unsolicited or partially buffered B9 cannot complete a fresh query.
+      const query = frame[1] === 182;
+      if (query) this.stream.queue.length = 0;
+      return new Promise((resolve, reject) => {
+        let settle;
+        const done = new Promise((resume) => {
+          settle = resume;
+        });
+        const finish = (callback, value) => {
+          if (this.pending !== request) return;
+          this.pending = null;
+          clearTimeout(timer);
+          callback(value);
+          settle(callback === resolve);
+        };
+        const request = (this.pending = {
+          done,
+          fail: (error) => finish(reject, error),
+          accept: (reply) => {
+            if (query) {
+              if (reply.cmd !== 185 || !reply.info) return;
+              this.status = reply.info;
+            } else if (!reply.ack || reply.cmd !== frame[1]) return;
+            finish(resolve, reply);
+          },
+        });
+        const timer = setTimeout(
+          () => request.fail(Error("No controller reply")),
+          timeout,
+        );
+        this.send(frame).then(() => {
+          if (this.pending === request) written?.();
+        }, request.fail);
+      });
     }
     async connect({ kind, profile, scope, service, write, notify, path }) {
-      if (this.kind !== "mock") throw Error("Disconnect first");
+      if (this.kind !== "idle") throw Error("Disconnect first");
       if (kind === "serial") profile = "Bridge";
       if (profile === "Bridge") this.setCodec(scope);
-      if (kind === "ble" && profile !== "E") {
+      if (kind === "ble" && !["E", "Nearby"].includes(profile)) {
         const p = profiles[profile] || {};
         service = uuid(p.service || service);
         write = uuid(p.write || write);
@@ -110,12 +187,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         )
           throw Error("Expected legacy service and write UUIDs");
       }
+      this.scanning = kind === "ble" && profile !== "E";
+      this.hasReplies = kind === "serial" || !!notify;
       this.profile = profile;
       this.kind = kind;
       this.ready = false;
       try {
         if (this.native) {
-          post({
+          this.post({
             op: kind === "serial" ? "serial" : "scan",
             profile,
             service,
@@ -137,24 +216,61 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.read(this.reader);
           this.event({ type: "ready" });
         } else {
-          if (!navigator.bluetooth || profile === "E")
-            throw Error("Use Android for advertising");
+          if (!navigator.bluetooth) throw Error("Bluetooth unavailable");
+          if (profile === "E") throw Error("Use Android for advertising");
           const device = await navigator.bluetooth.requestDevice({
             acceptAllDevices: true,
-            optionalServices: [service],
+            optionalServices:
+              profile === "Nearby"
+                ? ["fec0", "1828", "fee9", "a002"].map(uuid)
+                : [service],
           });
+          const other = channels.get(
+            this.channel === "light" ? "panel" : "light",
+          );
+          if (device.id && other?.device?.id === device.id)
+            throw Error("Choose a separate device");
           this.device = device;
+          this.name = device.name || "";
+          this.connectingNow();
           device.addEventListener("gattserverdisconnected", () => {
             if (this.device === device) this.event({ type: "closed" });
           });
           const server = await device.gatt.connect();
-          const svc = await server.getPrimaryService(service);
-          this.writer = await svc.getCharacteristic(write);
-          if (
-            !this.writer.properties.write &&
-            !this.writer.properties.writeWithoutResponse
-          )
-            throw Error("Characteristic is not writable");
+          if (this.device !== device) return device.gatt.disconnect();
+          let svc;
+          if (profile === "Nearby") {
+            try {
+              svc = await server.getPrimaryService(uuid("fec0"));
+              write = uuid("fec7");
+              notify = uuid("fec8");
+            } catch (error) {
+              if (error.name !== "NotFoundError") throw error;
+            }
+          }
+          if (profile === "Nearby" && !svc) {
+            const services = [];
+            for (const id of ["1828", "fee9", "a002"]) {
+              try {
+                await server.getPrimaryService(uuid(id));
+                services.push(id);
+              } catch (e) {
+                if (e.name !== "NotFoundError") throw e;
+              }
+            }
+            if (this.device === device)
+              this.event({ type: "inspected", services });
+            return;
+          }
+          svc ??= await server.getPrimaryService(service);
+          if (profile !== "Panel") {
+            this.writer = await svc.getCharacteristic(write);
+            if (
+              !this.writer.properties.write &&
+              !this.writer.properties.writeWithoutResponse
+            )
+              throw Error("Characteristic is not writable");
+          }
           if (notify) {
             const rx = await svc.getCharacteristic(notify);
             rx.addEventListener("characteristicvaluechanged", (e) => {
@@ -167,7 +283,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             });
             await rx.startNotifications();
           }
-          this.event({ type: "ready" });
+          if (device === this.device)
+            this.event({ type: "ready", detected: profile === "Nearby" });
         }
       } catch (e) {
         await this.close();
@@ -189,23 +306,32 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       }
     }
     choose(id) {
-      post({ op: "select", id });
+      const choice = this.devices.find((d) => d.id === id);
+      if (
+        !choice ||
+        choice.connectable === false ||
+        this.ready ||
+        this.connecting
+      )
+        return;
+      this.name = choice.name || "";
+      this.devices = [];
+      this.connectingNow();
+      this.post({ op: "select", id });
     }
     async send(frame) {
-      if (!this.ready || this.busy) throw Error("Device unavailable or busy");
+      if (this.profile === "Panel" || !this.ready || this.busy)
+        throw Error("Device unavailable or busy");
       if (this.profile === "Bridge") {
         const request = this.codec.decode(frame);
         if (request.ack || request.cmd > 182) throw Error("Expected B0–B6");
-      }
-      if (this.kind === "mock") {
-        this.receive(this.sim.write(frame));
-        this.onEvent({ type: "mock", frame });
-        return;
+        if (!this.output && request.cmd !== 182)
+          throw Error("Read status first");
       }
       if (this.kind === "ble" && frame.length > 20)
         throw Error("Maximum 20 bytes per write");
       if (this.native) {
-        post({
+        this.post({
           op: this.profile === "E" ? "advertise" : "write",
           hex: hex(frame),
         });

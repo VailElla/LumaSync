@@ -36,8 +36,12 @@ def verify(exe):
             data = json.loads(result.stdout)
             assert data["ok"] == (not fail), (args, data)
             return data.get("result")
-        assert call("version") == "0.1.1"
-        assert call("devices")[0]["id"] == "mock"
+        assert call("version") == "0.1.2"
+        assert call("devices") == []
+        assert call("mock", "devices")[0]["id"] == "mock"
+        assert call("panel", "decode", "F0BE080102010A01282B048B")["cct"] == 43
+        assert call("panel", "decode", "F0BE080102020A01342A023A")["dim"] == 52
+        call("panel", "decode", "F0BE", fail=True)
         settings = call("status")["settings"]
         assert settings["modeling"] and not settings["overdrive"] and not settings["low"]
         assert settings["ttl"] == "standard"
@@ -118,7 +122,7 @@ def verify(exe):
             url = json.loads(server.stdout.readline())["result"]["url"]
             assert url == "http://127.0.0.1:43167/"
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            for page in ["", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
+            for page in ["", "client.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.status == 200 and len(resp.read()) > 300, page
             def ui(**body):
@@ -139,6 +143,7 @@ def verify(exe):
             # A synthetic UI claims the connection. No physical port is opened.
             link = {"owner":"12"*16,"scope":"exclude"}
             assert ui(**link)["ok"]
+            assert call("devices") == [{"id":"live","protocol":"SerialBridgeV1"}]
             queued = call("--live","bridge","query")
             assert queued["status"] == "queued"
             delivery = ui(**link)["result"]["delivery"]
@@ -150,6 +155,12 @@ def verify(exe):
             assert call("bridge","status")["last"]["status"] == "acknowledged"
             assert ui(**link,release=True)["ok"]
             assert not call("bridge","status")["ready"]
+            # Automatic discovery uses the observed one-byte query in both clients.
+            known = {"owner":"34"*16, "scope":"include", "detected":True}
+            assert ui(**known)["ok"]
+            assert call("--live","bridge","query")["tx"] == "F0B60100D8"
+            assert ui(**known, release=True)["ok"]
+            assert call("devices") == []
             print(json.dumps({"checks":count,"mock":"passed","cli":"passed",
                               "desktop":"concurrency, conflict, shared device, telemetry and assets passed"}))
         finally:

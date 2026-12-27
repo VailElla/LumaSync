@@ -143,3 +143,132 @@ test("separate profile envelopes and ephemeral imported key material", () => {
   keys.clear();
   assert.equal(keys.ready, false);
 });
+
+test("handheld uses bound groups and independent events, including firmware replay vectors", () => {
+  const stream = new Wire.PanelInput();
+  // The first two vectors were measured at the firmware UART call in a replay.
+  const a = Wire.parse("F0BE080102010A01282B048B");
+  const b = Wire.parse("F0BE080102020A01342A023A");
+  const c = Wire.parse("F0BE080102030A000541016C");
+  assert.deepEqual(stream.push(a), []);
+  stream.reset(10);
+  const echo = new Wire.SerialBridgeV1("include").encode(186, a);
+  assert.deepEqual(stream.push([240, 190, ...echo, ...a.slice(0, 7)]), []);
+  assert.deepEqual(stream.push([...a.slice(7), ...a, ...b, ...c]), [
+    { model: 2, seq: 1, group: 10, on: true, dim: 40, cct: 43, changed: 4 },
+    { model: 2, seq: 2, group: 10, on: true, dim: 52, cct: 42, changed: 2 },
+    { model: 2, seq: 3, group: 10, on: false, dim: 5, cct: 65, changed: 1 },
+  ]);
+  stream.reset(11);
+  assert.deepEqual(stream.push([...a, ...b]), []);
+  stream.reset(10);
+  stream.push(a.slice(0, 5));
+  stream.reset(10);
+  assert.deepEqual(stream.push(a.slice(5)), []);
+  const frame = (seq) => {
+    const packet = a.slice(0, 11);
+    packet[5] = seq;
+    return [...packet, Wire.maxim(packet)];
+  };
+  assert.deepEqual(
+    stream.push([...frame(255), ...frame(0)]).map((x) => x.seq),
+    [255, 0],
+  );
+  const corrupt = a.slice();
+  corrupt[7] ^= 1;
+  assert.deepEqual(
+    stream.push([...corrupt, ...a]).map((x) => x.seq),
+    [1],
+  );
+});
+
+test("native scan, status, trigger input and bridge output stay separate; disconnect never selects a test device", async () => {
+  const native = [],
+    events = [],
+    input = [];
+  globalThis.window = {
+    AndroidBridge: { postMessage: (value) => native.push(JSON.parse(value)) },
+  };
+  globalThis.AndroidBridge = window.AndroidBridge;
+  if (!globalThis.navigator) globalThis.navigator = {};
+  await import("../App/web/transport.js");
+  await globalThis.lumaReady;
+  const output = new Lighting.Link((e) => events.push(e));
+  const panel = new Lighting.Link((e) => input.push(e), "panel");
+  assert.equal(output.kind, "idle");
+  assert.equal(output.ready, false);
+  await assert.rejects(output.send([1]));
+  await output.connect({ kind: "ble", profile: "Nearby" });
+  window.lumaEvent({ type: "found", id: 4, name: "Desk" });
+  output.choose(4);
+  window.lumaEvent({ type: "inspected", services: [] });
+  assert.equal(output.ready, false);
+  assert.equal(
+    native.some((x) => x.op === "write"),
+    false,
+  );
+  await output.connect({ kind: "ble", profile: "Nearby" });
+  window.lumaEvent({ type: "found", id: 3, name: "Controller" });
+  output.choose(3);
+  window.lumaEvent({ type: "ready", detected: true });
+  assert.equal(output.output, false);
+  const frame = output.codec.light({
+    ...Luma.lightDefaults,
+    on: true,
+    dim: 5,
+    cct: 46,
+    mask: 64,
+    gid: 10,
+    mode: 1,
+  });
+  assert.equal(Wire.hex(frame).replaceAll(" ", ""), "F0B106400A01052E0132");
+  await assert.rejects(output.send(frame), /status/);
+  const query = output.request(output.codec.encode(182, [0]), 1000);
+  assert.equal(native.at(-1).hex, "F0 B6 01 00 D8");
+  const reply = output.codec.encode(185, [2, 7, 15, 0, 0, 0, 0, 2, 0, 0, 0, 0]);
+  window.lumaEvent({ type: "data", hex: "F0 B6" });
+  assert.equal(output.output, false);
+  window.lumaEvent({ type: "data", hex: Wire.hex(reply) });
+  assert.equal((await query).info.version, 2);
+  assert.equal(output.output, true);
+  await panel.connect({
+    kind: "ble",
+    profile: "Panel",
+    service: "fec0",
+    write: "fec7",
+    notify: "fec8",
+  });
+  window.lumaEvent({ channel: "panel", type: "found", id: 0, name: "Panel" });
+  panel.choose(0);
+  window.lumaEvent({ channel: "panel", type: "ready" });
+  window.lumaEvent({
+    channel: "panel",
+    type: "data",
+    hex: "F0BE080102010A01282B048B",
+  });
+  assert.equal(input.at(-1).type, "input");
+  assert.equal(events.at(-1).type, "rx");
+  await assert.rejects(panel.send(frame));
+  const transaction = output.request(frame, 1000);
+  await assert.rejects(output.request(frame), /busy/);
+  window.lumaEvent({ channel: "panel", type: "data", hex: "F0 B1" });
+  assert.ok(output.pending);
+  window.lumaEvent({ type: "data", hex: "F0 B1" });
+  assert.equal((await transaction).ack, true);
+  await assert.rejects(output.request(frame, 10), /No controller reply/);
+  const last = output.request(frame);
+  window.lumaEvent({ type: "closed" });
+  await assert.rejects(last, /Disconnected/);
+  assert.equal(output.kind, "idle");
+  assert.equal(output.status, null);
+  assert.equal(panel.ready, true);
+  assert.equal(
+    native.filter((m) => m.channel === "panel" && m.op === "write").length,
+    0,
+  );
+  await panel.close();
+  window.lumaEvent({ channel: "panel", type: "ready" });
+  assert.equal(panel.ready, false);
+  delete globalThis.window;
+  delete globalThis.AndroidBridge;
+});

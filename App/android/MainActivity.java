@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.*;
 import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.webkit.*;
 import java.io.*;
 import java.util.*;
@@ -18,7 +19,7 @@ import org.json.*;
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://lumasync.invalid/";
     private WebView web;
-    private Radio radio;
+    private Radio radio, panel;
     private ValueCallback<Uri[]> picker;
     private JSONObject pending;
 
@@ -26,8 +27,11 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         web = new WebView(this);
         web.setBackgroundColor(0xff101216);
+        FrameLayout viewport = new FrameLayout(this);
+        viewport.setBackgroundColor(0xff101216);
+        viewport.addView(web);
         if (Build.VERSION.SDK_INT >= 35) {
-            web.setOnApplyWindowInsetsListener((v, insets) -> {
+            viewport.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(edges.left,edges.top,edges.right,edges.bottom);
@@ -77,17 +81,22 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        radio = new Radio();
+        radio = new Radio("light");
+        panel = new Radio("panel");
         web.addJavascriptInterface(new Object() {
             @JavascriptInterface public void postMessage(String json) {
                 if (json.length() > 2048) return;
                 runOnUiThread(() -> {
-                    try { dispatch(new JSONObject(json)); }
-                    catch (Exception e) { error("Invalid request or Bluetooth unavailable"); }
+                    Radio channel=radio;
+                    try {
+                        JSONObject request=new JSONObject(json);
+                        channel=choose(request);
+                        dispatch(request);
+                    } catch (Exception e) { channel.error("Invalid request or Bluetooth unavailable"); }
                 });
             }
         }, "AndroidBridge");
-        setContentView(web);
+        setContentView(viewport);
         web.loadUrl(ORIGIN+"index.html");
     }
 
@@ -101,6 +110,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         radio.close();
+        panel.close();
         if (picker != null) picker.onReceiveValue(null);
         web.removeJavascriptInterface("AndroidBridge");
         web.destroy();
@@ -108,21 +118,25 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private void emit(String type, Object... items) {
+    private void emit(String channel, String type, Object... items) {
         JSONObject obj = new JSONObject();
         try {
             obj.put("type",type);
+            obj.put("channel",channel);
             for (int i=0; i<items.length; i+=2) obj.put((String)items[i],items[i+1]);
         } catch (JSONException ignored) { return; }
         runOnUiThread(() -> {
             if (web != null) web.evaluateJavascript("window.lumaEvent("+obj+")",null);
         });
     }
-    private void error(String reason) { emit("error","text",reason); }
+    private Radio choose(JSONObject request) {
+        return "panel".equals(request.optString("channel")) ? panel : radio;
+    }
 
     private void dispatch(JSONObject req) throws JSONException {
+        Radio radio=choose(req);
         switch (req.getString("op")) {
-            case "close": pending=null; radio.close(); break;
+            case "close": if(pending!=null && choose(pending)==radio)pending=null; radio.close(); break;
             case "scan":
                 boolean beacon = "E".equals(req.getString("profile"));
                 String[] needs = Build.VERSION.SDK_INT < 31 ?
@@ -138,16 +152,17 @@ public final class MainActivity extends Activity {
             case "select": radio.select(req.getInt("id")); break;
             case "write": radio.write(bytes(req.getString("hex"))); break;
             case "advertise": radio.advertise(bytes(req.getString("hex"))); break;
-            default: error("Unsupported operation");
+            default: radio.error("Unsupported operation");
         }
     }
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code,names,results);
         if (code != 22 || pending == null) return;
         JSONObject req=pending; pending=null;
-        if (results.length==0) {error("Permission cancelled");return;}
-        for (int r : results) if (r!=PackageManager.PERMISSION_GRANTED) {error("Bluetooth permission denied");return;}
-        try { dispatch(req); } catch (Exception e) { error("Bluetooth unavailable"); }
+        Radio channel=choose(req);
+        if (results.length==0) {channel.error("Permission cancelled");return;}
+        for (int r : results) if (r!=PackageManager.PERMISSION_GRANTED) {channel.error("Bluetooth permission denied");return;}
+        try { dispatch(req); } catch (Exception e) { channel.error("Bluetooth unavailable"); }
     }
     private static byte[] bytes(String text) {
         String h = text.replace(" ","");
@@ -163,6 +178,10 @@ public final class MainActivity extends Activity {
     }
 
     private final class Radio extends BluetoothGattCallback {
+        final String channel;
+        Radio(String channel){ this.channel=channel; }
+        void emit(String type,Object... args){ MainActivity.this.emit(channel,type,args); }
+        void error(String reason){ emit("error","text",reason); }
         final Handler handler = new Handler(Looper.getMainLooper());
         final ArrayList<BluetoothDevice> devices = new ArrayList<>();
         BluetoothLeScanner scanner;
@@ -170,7 +189,7 @@ public final class MainActivity extends Activity {
         BluetoothGatt gatt;
         BluetoothGattCharacteristic writer, reader;
         UUID service, writeID, notifyID;
-        boolean beacon, writing;
+        boolean beacon, writing, inspecting;
         ScanCallback scan;
         AdvertiseCallback advertising;
 
@@ -198,11 +217,12 @@ public final class MainActivity extends Activity {
             BluetoothAdapter adapter=manager==null ? null : manager.getAdapter();
             if (adapter==null || !adapter.isEnabled()) {error("Bluetooth is off or unavailable");return;}
             beacon=isBeacon;
+            inspecting="Nearby".equals(request.optString("profile"));
             if (beacon) {
                 advertiser=adapter.getBluetoothLeAdvertiser();
                 if (advertiser==null) {error("BLE advertising unavailable");return;}
                 emit("ready");
-            } else {
+            } else if (!inspecting) {
                 service=UUID.fromString(request.getString("service"));
                 writeID=UUID.fromString(request.getString("write"));
                 String n=request.optString("notify");
@@ -229,17 +249,22 @@ public final class MainActivity extends Activity {
                     if (devices.contains(d) || devices.size()>=64) return;
                     devices.add(d);
                     emit("found","id",devices.size()-1,"rssi",result.getRssi(),
-                         "name", rec==null ? "" : rec.getDeviceName());
+                         "name", rec==null ? "" : rec.getDeviceName(), "connectable", result.isConnectable());
                 }
             };
             scanner.startScan(scan);
             handler.postDelayed(()->{
-                if(scan!=null){stopScan();emit("notice","text","Scan finished");}
+                if(scan!=null){stopScan();emit("scanEnd");}
             },12000);
         }
         void select(int id) {
             if (gatt!=null || beacon || id<0 || id>=devices.size()) {error("Invalid device selection");return;}
             stopScan();
+            Radio other = this == panel ? radio : panel;
+            if (other.gatt != null && devices.get(id).equals(other.gatt.getDevice())) {
+                error("Choose a separate device");
+                return;
+            }
             gatt=devices.get(id).connectGatt(MainActivity.this,false,this,BluetoothDevice.TRANSPORT_LE);
             if(gatt==null) error("Connection failed");
         }
@@ -257,10 +282,28 @@ public final class MainActivity extends Activity {
         }
         @Override public void onServicesDiscovered(BluetoothGatt g,int status) {
             withGatt(g,()->{
+                if (inspecting) {
+                    service=UUID.fromString("0000fec0-0000-1000-8000-00805f9b34fb");
+                    writeID=UUID.fromString("0000fec7-0000-1000-8000-00805f9b34fb");
+                    notifyID=UUID.fromString("0000fec8-0000-1000-8000-00805f9b34fb");
+                }
+                if (inspecting && g.getService(service)==null) {
+                    if (status!=0) { error("Service discovery failed"); return; }
+                    JSONArray services=new JSONArray();
+                    for (String id : new String[]{"1828","fee9","a002"}) {
+                        UUID uuid=UUID.fromString("0000"+id+"-0000-1000-8000-00805f9b34fb");
+                        if (g.getService(uuid)!=null) services.put(id);
+                    }
+                    close();
+                    emit("inspected","services",services);
+                    return;
+                }
                 BluetoothGattService svc=g.getService(service);
                 if (status!=0 || svc==null) {error("Service not found");return;}
-                writer=svc.getCharacteristic(writeID);
-                if (writer==null || (writer.getProperties()&12)==0) {error("Writable characteristic not found");return;}
+                if (!"panel".equals(channel)) {
+                    writer=svc.getCharacteristic(writeID);
+                    if (writer==null || (writer.getProperties()&12)==0) {error("Writable characteristic not found");return;}
+                }
                 if (notifyID==null) {emit("ready");return;}
                 reader=svc.getCharacteristic(notifyID);
                 if (reader==null || !g.setCharacteristicNotification(reader,true)) {error("Notify unavailable");return;}
@@ -272,7 +315,7 @@ public final class MainActivity extends Activity {
             });
         }
         @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status) {
-            withGatt(g,()->{if(status==0) emit("ready");else error("Subscription rejected");});
+            withGatt(g,()->{if(status==0) emit("ready","detected",inspecting);else error("Subscription rejected");});
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c) {
             byte[] data=c.getValue().clone();

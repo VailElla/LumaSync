@@ -5,9 +5,9 @@
 <strong>Español</strong> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-Control de iluminación para **Windows · Android · iOS · macOS**
+Control de luz continua para **Windows · Android · iOS · macOS**
 
-**0.1.1** · [Descargar la última versión](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [Descargar la última versión](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Instalación
 
@@ -18,7 +18,9 @@ Control de iluminación para **Windows · Android · iOS · macOS**
 
 ## Primera conexión
 
-El simulador está activo de forma predeterminada para que puedas probar los controles sin equipo. Para usar un puente físico, indica expresamente si el CRC-8 incluye el byte inicial `0xF0` según las especificaciones del controlador. Consulta [Issue #2](https://github.com/VailElla/LumaSync/issues/2) para conocer las lagunas en las especificaciones de los perfiles A–E. La presencia de un perfil no garantiza la compatibilidad con tu equipo.
+Enciende la luz y activa Bluetooth. En **Devices**, pulsa **Find nearby devices** y elige el controlador. Pulsa **Read status** y, cuando responda, abre **Adjust light** para encender o apagar la luz y ajustar el brillo y la temperatura de color. Sin conexión, los cambios se guardan como borrador local.
+
+La respuesta confirma la recepción en el controlador. La conexión directa y el [enlace con el mando](docs/specs/PANEL-LINK.md) aún requieren pruebas con una luz real. Consulta la compatibilidad en [Issue #2](https://github.com/VailElla/LumaSync/issues/2).
 
 ## Arquitectura
 

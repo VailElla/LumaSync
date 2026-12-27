@@ -15,22 +15,19 @@ No GUI is required for simulation, direct serial I/O or frame tools. Running the
 
 Place `--json` anywhere. Each completed operation prints one UTF-8 JSON object to stdout, with exit 0 and `{"ok":true,"result":…}` for success or exit 2 and `{"ok":false,"error":"…"}` for invalid input or operation failure. A server prints its startup result and stays running. Commands accept decimal integer fields, `on/off`, `true/false` or `1/0` for booleans, and hexadecimal bytes without `0x` prefixes for frames. Quote a name containing spaces.
 
-The native window, browser interface and CLI share the same local studio by default. Run `lumasync group A manual=40` with the window open to see group A change to 1/16. Edits to different fields merge. A stale edit to the same field refreshes the view and reports a conflict. The UI normally refreshes within about one second. Commands finish independently of the UI. Use `--state FILE` to isolate a test studio across invocations, or `--state :memory:` for one disposable invocation. `LUMASYNC_STATE` overrides the default path for processes started with that environment. The default is `%APPDATA%\LumaSync\studio-v1.json` on Windows and `~/Library/Application Support/LumaSync/studio-v1.json` on macOS.
+The native window, browser interface and CLI share the same local studio by default. Run `lumasync --json settings continuous=on` and `lumasync --json dim 40` with **Adjust** open to edit the local draft. The CLI reports `device: mock` for a local protocol exercise. The lamp receives a command only when you explicitly request delivery via `--live` or direct serial output. Edits to different fields merge. A stale edit to the same field refreshes the view and reports a conflict. The UI normally refreshes within about one second. Commands finish independently of the UI. Use `--state FILE` to isolate a test studio across invocations, or `--state :memory:` for one disposable invocation. `LUMASYNC_STATE` overrides the default path for processes started with that environment. The default is `%APPDATA%\LumaSync\studio-v1.json` on Windows and `~/Library/Application Support/LumaSync/studio-v1.json` on macOS.
 
-## Groups and exposure
+## Connected devices
+
+`devices` returns an empty list until a desktop window shares its current bridge. To connect, choose **Devices → Find nearby devices**, select the controller and choose **Read status**. Under **Advanced controller settings**, turn on **Allow desktop command line control** and confirm. A custom bridge can also be opened from **Connect a controller** with its documented settings.
 
 ```sh
-lumasync --json settings active=6 ttl=standard low=off overdrive=off
-lumasync --json group A enabled=on mode=M manual=40 lamp=on
-lumasync --json group B mode=TTL fec=-4
-lumasync --json shot B standard=144 direct=160 phase=main applied=off
-lumasync --json tcm B
+lumasync --json devices
+lumasync --json --live bridge query
+lumasync --json bridge status
 ```
 
-- `settings` accepts `active=1..9`, `ttl=standard|directEV`, `radioID`, `channel`, `language=auto|en|zh`, and the switches `low`, `overdrive`, `modeling`, `continuous`, `third` and `standardOnly`.
-- Group labels follow `ABCDEF123`. Manual levels are signed tenths below full power. The simulator supports −10 to 130 with both range extensions enabled. The initial range is 0 to 80. Changing limits clamps manual levels immediately.
-- `shot` accepts evaluated `standard` energy and/or raw `direct` metering in 0–255. Optional `fec` is signed APEX-8, defaulting to the group's setting. `applied=on` means the camera already compensated the direct reading. Only `phase=main` updates TCM history. `preflash`, `cancel` and `invalid` leave it intact. These are simulated shot inputs. No hardware flash is fired.
-- `group A` reads the current group. `tcm A` fails when no applicable exposure exists. Group targets remain local pending the group-to-device mapping in [issue #2](https://github.com/VailElla/LumaSync/issues/2).
+For an automatically detected controller, the live status query includes query type zero, `F0B60100D8`. Manual bridges use a zero-length query. Match the queued request ID with `result.last.id` in bridge status. An acknowledgement confirms receipt by the controller. Actual light output needs a physical check.
 
 ## Continuous light, FX and timeline
 
@@ -51,7 +48,7 @@ lumasync --json timeline remove 1
 lumasync --json mock query
 ```
 
-Light and FX fields use raw bridge bytes except for hue (0–360°) and the power switch. A raw CCT value is not a Kelvin reading. Steps inherit the current light fields and can override them. Durations run from 5 to 327675 ms in 5 ms increments. Up to 16 steps use zero-based indices. `timeline write INDEX` writes an existing step. A live `play` controls the program already on the controller. Removing a local step does not erase device memory.
+Light and FX fields use raw bridge bytes except for hue (0–360°) and the power switch. Scale depends on the target. With the [documented controller mapping](specs/PANEL-LINK.md), `dim=5` is 5% and `cct=46` means 4600 K. Set `mask`, `gid`, `mode` and `on` for the intended output before using the `dim` and `cct` shortcuts. Steps inherit the current light fields and can override them. Durations run from 5 to 327675 ms in 5 ms increments. Up to 16 steps use zero-based indices. `timeline write INDEX` writes an existing step. A live `play` controls the program already on the controller. Removing a local step does not erase device memory.
 
 ## Presets
 
@@ -72,13 +69,34 @@ Replace `TOKEN` with the `result.token` from the immediately preceding save or d
 lumasync --json --scope include frame encode B6
 lumasync --json --scope include frame decode F0B60025
 lumasync --json --scope include frame loop F0B60025
+lumasync --json panel decode F0BE080102010A01282B048B
 lumasync --json profile C 010203
+lumasync --json mock devices
 lumasync --json mock status
 lumasync --json bridge status
 ```
 
 `frame encode CMD [PAYLOAD]`, `decode HEX` and `loop HEX` use SerialBridgeV1. Simulation defaults to `--scope include`. Select `exclude` to omit F0 from CRC-8. `profile B` and `profile C` wrap independently supplied bodies. `Legacy` expects five body bytes. `E` expects sequence, three UUID bytes, group, command and five data bytes. `A` and `D` accept already authenticated Proxy PDUs without generating or validating vendor-specific encryption. Never pass keys in command arguments.
 
-To share a physical bridge, connect it in **Devices**, choose its CRC scope and enable **Allow CLI on this connection** for that session. Then run `lumasync --json --live bridge query` and `lumasync --json bridge status`. The GUI owns the connection. The CLI uses the scope already selected there. `--live` also routes `light`, `dim`, `cct`, `hsi`, `fx`, `timeline add|write|play|pause|stop` and `frame send HEX`. A queued response contains a request ID. Match it to `result.last.id`. `queued`, `dispatched` and `written` do not imply hardware acknowledgement. `acknowledged` requires the corresponding ACK or B9 telemetry. `expired` means the command was never dispatched. `unknown` means delivery cannot be confirmed. Do not automatically retry an uncertain pulse. Only one outstanding request is allowed because short ACKs contain no sequence number.
+`panel decode` reads a complete handheld change event offline. This example returns group 10, brightness 40 and temperature 43 (4300 K). It never transmits a frame. `mock devices` explicitly lists the isolated test fixture.
+
+The desktop window owns the shared connection. The CLI uses the scope already selected there. `--live` also routes `light`, `dim`, `cct`, `hsi`, `fx`, `timeline add|write|play|pause|stop` and `frame send HEX`. A queued response contains a request ID. Match it to `result.last.id`. `queued`, `dispatched` and `written` do not imply hardware acknowledgement. `acknowledged` requires the corresponding ACK or B9 telemetry. `expired` means the command was never dispatched. `unknown` means delivery cannot be confirmed. Do not automatically retry an uncertain pulse. Only one outstanding request is allowed because short ACKs contain no sequence number.
 
 For direct, exclusive serial access with the GUI disconnected from that port, use `lumasync --json serial PORT FRAME_HEX --scope include --send`, replacing the port and CRC scope with verified values. Windows accepts `COMn` and macOS accepts `/dev/cu.*`. The link uses 115200 8N1. The raw frame must be a valid B0–B6 host command. A direct serial timeout can occur after transmission.
+
+## Development reference for older studios
+
+The original exposure and group operations remain available to test existing data. These commands never drive a lamp or fire a flash.
+
+```sh
+lumasync --json settings active=6 ttl=standard low=off overdrive=off
+lumasync --json group A enabled=on mode=M manual=40 lamp=on
+lumasync --json group B mode=TTL fec=-4
+lumasync --json shot B standard=144 direct=160 phase=main applied=off
+lumasync --json tcm B
+```
+
+- `settings` accepts `active=1..9`, `ttl=standard|directEV`, `radioID`, `channel`, `language=auto|en|zh`, and the switches `low`, `overdrive`, `modeling`, `continuous`, `third` and `standardOnly`.
+- Group labels follow `ABCDEF123`. Manual levels are signed tenths below full power. The simulator supports −10 to 130 with both range extensions enabled. The initial range is 0 to 80. Changing limits clamps manual levels immediately.
+- `shot` accepts evaluated `standard` energy and/or raw `direct` metering in 0–255. Optional `fec` is signed APEX-8, defaulting to the group's setting. `applied=on` means the camera already compensated the direct reading. Only `phase=main` updates TCM history. `preflash`, `cancel` and `invalid` leave it intact. These are simulated shot inputs. No hardware flash is fired.
+- `group A` reads the current group. `tcm A` fails when no applicable exposure exists. Group targets remain local pending the group-to-device mapping in [issue #2](https://github.com/VailElla/LumaSync/issues/2).

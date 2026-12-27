@@ -8,6 +8,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::LazyLock,
 };
 use tiny_http::{Header, Method, Request, Response, Server};
 
@@ -19,9 +20,34 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             include_str!(concat!("../../App/web/", $s))
         };
     }
+    // Keep desktop startup within a single script request. Native WebViews load
+    // the same files directly from disk in the order listed in the HTML.
+    static DESKTOP: LazyLock<(String, String)> = LazyLock::new(|| {
+        let mut html = String::new();
+        let mut script = String::new();
+        for line in file!("index.html").lines() {
+            if let Some(name) = line
+                .trim()
+                .strip_prefix(r#"<script defer src=""#)
+                .and_then(|s| s.strip_suffix(r#""></script>"#))
+            {
+                if script.is_empty() {
+                    html.push_str(r#"    <script defer src="client.js"></script>"#);
+                }
+                let (_, source) = asset(&format!("/{name}")).expect("Bundled script missing");
+                script.push_str(source);
+                script.push('\n');
+            } else {
+                html.push_str(line);
+                html.push('\n');
+            }
+        }
+        (html, script)
+    });
     let js = "application/javascript; charset=utf-8";
     Some(match path {
-        "/" | "/index.html" => ("text/html; charset=utf-8", file!("index.html")),
+        "/" | "/index.html" => ("text/html; charset=utf-8", &DESKTOP.0),
+        "/client.js" => (js, &DESKTOP.1),
         "/favicon.ico" => (
             "image/svg+xml",
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108"><rect width="108" height="108" rx="24" fill="#c1f582"/><path fill="#171d20" d="M44 27h17L46 81H29zM64 48h17l-9 33H55z"/></svg>"##,

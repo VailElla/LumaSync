@@ -5,9 +5,9 @@
 <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <strong>Deutsch</strong> · <a href="README.ru.md">Русский</a> · <a href="README.pt-BR.md">Português</a>
 </p>
 
-Lichtsteuerung für **Windows · Android · iOS · macOS**
+Dauerlichtsteuerung für **Windows · Android · iOS · macOS**
 
-**0.1.1** · [Neueste Version herunterladen](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.2** · [Neueste Version herunterladen](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 
@@ -18,7 +18,9 @@ Lichtsteuerung für **Windows · Android · iOS · macOS**
 
 ## Erste Verbindung
 
-Standardmäßig ist der Simulator aktiv. Damit kannst du die Bedienung ohne Hardware testen. Für eine echte Brücke musst du gemäß den Vorgaben des Controllers ausdrücklich auswählen, ob das Startbyte `0xF0` in die CRC-8-Berechnung einfließt. [Issue #2](https://github.com/VailElla/LumaSync/issues/2) dokumentiert Lücken in den Spezifikationen der Profile A–E. Ein aufgeführtes Profil garantiert keine Gerätekompatibilität.
+Schalte die Leuchte und Bluetooth ein. Öffne **Devices**, tippe auf **Find nearby devices** und wähle das Steuergerät. Tippe auf **Read status**. Nach der Antwort kannst du unter **Adjust light** das Licht ein- und ausschalten sowie Helligkeit und Farbtemperatur einstellen. Ohne Verbindung bleiben Änderungen als lokaler Entwurf erhalten.
+
+Die Antwort bestätigt den Empfang am Steuergerät. Die direkte Verbindung zur Leuchte und die [Kopplung mit dem Handgerät](docs/specs/PANEL-LINK.md) müssen noch an einer echten Leuchte geprüft werden. Details zur Kompatibilität stehen in [Issue #2](https://github.com/VailElla/LumaSync/issues/2).
 
 ## Architektur
 
