@@ -6,6 +6,11 @@ The requested workflow starts on the X3 Pro and targets a GC150 continuous light
 
 ## Panel input v1
 
+1. Use the [LumaFlash linked build](https://github.com/VailElla/LumaFlash/blob/8475c6114d33f223d0b2b89dc4cb6706e7819ccf/docs/X3PRO-LUMASYNC.md) for the matching handheld variant. In the desktop firmware screen, choose the LumaSync edition and run a simulated flash first. The standard 2026.12.27.1 update leaves panel events disabled.
+2. Pair and test the lamp separately. In LumaSync, open the saved lamp group, choose **Link a handheld controller**, connect the handheld and select its input group.
+3. With following stopped, change the modeling-light brightness on the handheld. Check that the displayed input changes. If it does not, check the selected group, firmware edition and Bluetooth connection.
+4. Choose **Start following** and adjust brightness again. Verify the lamp itself changes. The input group and lamp group can have different numbers.
+
 Use an independent Bluetooth connection to the panel. Subscribe to notifications on `FEC8` under service `FEC0`, using the standard Bluetooth base UUID. An optional status read writes `F0 B6 01 00 D8` to `FEC7`. No other writes are needed on the input connection. An earlier device returned status and real-time echoes. Neither response is a panel change.
 
 The firmware-side interface defines a 12-byte event. These fields are distinct from generic SerialBridgeV1 output.
@@ -14,8 +19,8 @@ The firmware-side interface defines a 12-byte event. These fields are distinct f
 | --- | --- |
 | 0–3 | `F0 BE 08 01`, with length 8 and version 1 |
 | 4 | Model family 1–5 in C, S, N, F, O order |
-| 5 | Sequence, advancing modulo 256 |
-| 6 | Input group 0–15, with A–E at 10–14 |
+| 5 | Sequence shared by all input groups, advancing modulo 256 per event |
+| 6 | Input group 0–15, with numeric groups at 0–9 and A–F at 10–15 |
 | 7 | Power 0 or 1 |
 | 8 | Brightness 0–100 percent |
 | 9 | Temperature in hundreds of kelvin, 18–100 |
@@ -32,7 +37,7 @@ F0 BE 08 01 02 03 0A 00 05 41 01 6C
 
 A separate firmware replay produced `F0 BE 08 01 02 01 0A 01 28 2B 04 8B` for 4300 K and `F0 BE 08 01 02 02 0A 01 34 2A 02 3A` for 52% brightness at the serial output boundary. The replay did not cover the Bluetooth module or optical output. Ignore a two-byte `F0 BE` acknowledgement.
 
-Bind one input group to a separate output. Ignore unbound groups, malformed events, duplicates and status/echo messages (`B9` and `BA`). A disconnect discards the binding, queued changes and partial frames. Reconnecting must not replay a previous change. Never feed the output back to the input.
+Bind one input group to a separate output. Valid changes on other groups advance the handheld sequence but never control the chosen lamp. If A sends sequence 2, B sends 3 through 255 then 0 and 1, the next A change at 2 is new. To recognize a full turn, accumulate observed forward steps of 1–127 between valid events. For an exact copy of the last selected event, require 255 steps of independent progress first. Otherwise a delayed copy after 129 steps could appear to complete a turn by bridging a gap of 127. This deliberately drops an identical repeat if the final intermediate notifications were lost. Once the preceding sequence is reached, even an old copy is indistinguishable from a genuine repeat. A whole turn lost in transit cannot be distinguished by sequence alone. Ignore malformed events, duplicates and status/echo messages (`B9` and `BA`). A disconnect discards the binding, queued changes and partial frames. Reconnecting must not replay a previous change. Never feed the output back to the input.
 
 ## Direct lamp route
 

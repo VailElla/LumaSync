@@ -182,6 +182,37 @@ test("handheld uses bound groups and independent events, including firmware repl
   );
 });
 
+test("a panel shares its sequence across groups, including wrap and missing notifications", () => {
+  const frame = (seq, group, on = 1) => {
+    const data = [240, 190, 8, 1, 2, seq & 255, group, on, 5, 46, 1];
+    return [...data, Wire.maxim(data)];
+  };
+  const input = new Wire.PanelInput();
+  for (const first of [0, 1, 127, 128, 254, 255]) {
+    input.reset(10);
+    const start = frame(first, 10);
+    assert.equal(input.push(start).length, 1);
+    assert.deepEqual(input.push(frame(first + 1, 11)), []);
+    assert.deepEqual(input.push(start), []);
+    for (let i = 2; i < 256; i += 2) {
+      const other = frame(first + i, 11);
+      assert.deepEqual(input.push([...other, ...other]), []);
+    }
+    const off = frame(first, 10, 0);
+    assert.deepEqual(
+      input.push([...off, ...off]).map((e) => e.on),
+      [false],
+    );
+    input.reset(10);
+    assert.equal(input.push(off).length, 1);
+    for (let i = 1; i < 256; i++) {
+      assert.deepEqual(input.push(frame(first + i, 11)), []);
+      if (i === 129 || i === 254) assert.deepEqual(input.push(off), []);
+    }
+    assert.equal(input.push([...off, ...off]).length, 1);
+  }
+});
+
 test("native scan, status, trigger input and bridge output stay separate; disconnect never selects a test device", async () => {
   const native = [],
     events = [],

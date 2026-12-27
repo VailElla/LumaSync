@@ -7,7 +7,7 @@
 
 Control de luz continua para **Windows · Android · iOS · macOS**
 
-**0.1.3** · [Descargar la última versión](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.4** · [Descargar la última versión](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Instalación
 
@@ -20,7 +20,7 @@ Control de luz continua para **Windows · Android · iOS · macOS**
 
 Si la luz se empareja con un mando al encenderse, elige **Pair at power-on** en Windows o Android. Enciende solo la luz que quieras controlar, pulsa **Pair** de inmediato y prueba un brillo del 5 %. Guárdala cuando veas el cambio. Para macOS o iOS, abre LumaSync en un ordenador Windows cercano, selecciona **Settings → Start relay** y luego **Pair via computer** en el dispositivo Apple. Mantén abierta la aplicación de Windows.
 
-Abre el grupo guardado para ajustar la luz. Para usar un mando, pulsa **Link a handheld controller**, conéctalo, selecciona su grupo y pulsa **Start following**. Comprueba el efecto de la señal en la luz.
+Abre el grupo guardado para ajustar la luz. Para usar el dial, instala en el mando el firmware para LumaSync con LumaFlash y activa su Bluetooth. Pulsa **Link a handheld controller**, conecta el mando y selecciona su grupo. Ajusta el brillo de la luz de modelado en el mando. Cuando cambie el valor en pantalla, pulsa **Start following** y comprueba la luz.
 
 Enciende la luz y activa Bluetooth. En **Devices**, pulsa **Find nearby devices** y elige el controlador. Pulsa **Read status** y, cuando responda, abre **Adjust light** para encender o apagar la luz y ajustar el brillo y la temperatura de color. Sin conexión, los cambios se guardan como borrador local.
 

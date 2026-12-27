@@ -108,6 +108,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.group = group;
       this.discardPartial();
       this.previous = null;
+      this.cursor = 0;
     }
     discardPartial() {
       this.queue = [];
@@ -154,9 +155,21 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           } catch {
             continue;
           }
-          if (event.group !== this.group || event.seq === this.previous)
+          // Other groups share the counter but never control this lamp.
+          const step = (event.seq - this.cursor) & 255;
+          const advance = step < 128 ? step : 0;
+          if (event.group !== this.group) {
+            this.cursor += advance;
             continue;
-          this.previous = event.seq;
+          }
+          if (event.seq === this.previous?.seq) {
+            // A byte-identical retry cannot fill a gap and prove its own wrap.
+            const same = frame.every((b, i) => b === this.previous.frame[i]);
+            const progress = this.cursor - event.seq;
+            if (same ? progress < 255 : progress + advance < 256) continue;
+          }
+          this.previous = { seq: event.seq, frame };
+          this.cursor = event.seq;
           events.push(event);
         }
       }
