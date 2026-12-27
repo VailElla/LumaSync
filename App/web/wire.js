@@ -108,6 +108,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.group = group;
       this.discardPartial();
       this.previous = null;
+      this.cursor = 0;
     }
     discardPartial() {
       this.queue = [];
@@ -154,9 +155,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           } catch {
             continue;
           }
-          if (event.group !== this.group || event.seq === this.previous)
+          // All groups use one counter. Unwrap forward steps smaller than
+          // half a turn so a late duplicate cannot look like a full cycle.
+          const advance = (event.seq - this.cursor) & 255;
+          if (advance < 128) this.cursor += advance;
+          if (event.group !== this.group) continue;
+          if (event.seq === this.previous && this.cursor - this.previous < 256)
             continue;
-          this.previous = event.seq;
+          this.cursor = this.previous = event.seq;
           events.push(event);
         }
       }
