@@ -205,6 +205,11 @@ test("a panel shares its sequence across groups, including wrap and missing noti
     );
     input.reset(10);
     assert.equal(input.push(off).length, 1);
+    for (let i = 1; i < 256; i++) {
+      assert.deepEqual(input.push(frame(first + i, 11)), []);
+      if (i === 129 || i === 254) assert.deepEqual(input.push(off), []);
+    }
+    assert.equal(input.push([...off, ...off]).length, 1);
   }
 });
 

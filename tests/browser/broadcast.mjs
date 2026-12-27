@@ -286,6 +286,30 @@ test("a full sequence turn on another group does not swallow the next power chan
   );
 });
 
+test("a late copy of the last off event cannot undo manual power after half a turn", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.follow();
+  await ui.send(off);
+  await ui.sent(3);
+  await ui.click("lights");
+  await ui.click("direct-on");
+  await ui.sent(4);
+  await ui.page.evaluate(() => {
+    for (let seq = 4; seq <= 132; seq++) {
+      const body = [240, 190, 8, 1, 2, seq, 11, 1, 52, 42, 2];
+      const hex = Wire.hex([...body, Wire.maxim(body)]);
+      lumaEvent({ channel: "panel", type: "data", hex });
+    }
+  });
+  await ui.send(off);
+  const rows = await ui.sent(4);
+  assert.deepEqual(
+    rows.slice(2).map((p) => p[14]),
+    [66, 65],
+  );
+});
+
 test("an in-flight dial event cannot overwrite a later manual adjustment or replay after disconnect", async (t) => {
   const ui = await client(t);
   await ui.pair();

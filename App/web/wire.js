@@ -155,14 +155,21 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           } catch {
             continue;
           }
-          // All groups use one counter. Unwrap forward steps smaller than
-          // half a turn so a late duplicate cannot look like a full cycle.
-          const advance = (event.seq - this.cursor) & 255;
-          if (advance < 128) this.cursor += advance;
-          if (event.group !== this.group) continue;
-          if (event.seq === this.previous && this.cursor - this.previous < 256)
+          // Other groups share the counter but never control this lamp.
+          const step = (event.seq - this.cursor) & 255;
+          const advance = step < 128 ? step : 0;
+          if (event.group !== this.group) {
+            this.cursor += advance;
             continue;
-          this.cursor = this.previous = event.seq;
+          }
+          if (event.seq === this.previous?.seq) {
+            // A byte-identical retry cannot fill a gap and prove its own wrap.
+            const same = frame.every((b, i) => b === this.previous.frame[i]);
+            const progress = this.cursor - event.seq;
+            if (same ? progress < 255 : progress + advance < 256) continue;
+          }
+          this.previous = { seq: event.seq, frame };
+          this.cursor = event.seq;
           events.push(event);
         }
       }
