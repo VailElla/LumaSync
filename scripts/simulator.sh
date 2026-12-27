@@ -18,8 +18,18 @@ simulator boot "$device"
 xcodebuild -quiet -project App/apple/LumaSync.xcodeproj -scheme LumaSync \
   -destination "generic/platform=iOS Simulator" -sdk iphonesimulator -derivedDataPath "$out" \
   -configuration Release INFOPLIST_KEY_UIRequiresFullScreen=YES CODE_SIGNING_ALLOWED=NO build
-simulator bootstatus "$device" -b
 app="$out/Build/Products/Release-iphonesimulator/LumaSync.app"
+if [[ ! -s "$app/Assets.car" ]]; then
+  printf '%s\n' 'The simulator app is missing its compiled asset catalog.' >&2
+  exit 1
+fi
+for icons in CFBundleIcons 'CFBundleIcons~ipad'; do
+  if [[ $(plutil -extract "$icons.CFBundlePrimaryIcon.CFBundleIconName" raw "$app/Info.plist") != AppIcon ]]; then
+    printf 'The simulator app is missing the AppIcon entry in %s.\n' "$icons" >&2
+    exit 1
+  fi
+done
+simulator bootstatus "$device" -b
 bundle=io.github.vailella.lumasync
 simulator install "$device" "$app"
 data=$(simulator get_app_container "$device" "$bundle" data)
