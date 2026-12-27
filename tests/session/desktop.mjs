@@ -125,9 +125,11 @@ async function fixture(t) {
   });
   await context.route("**/session", async (route) => {
     const req = route.request().postDataJSON();
+    // Record the outgoing owner before the CLI can observe the service's
+    // committed state. Reading a response body may finish later.
+    if (req.owner) polls.push(req);
     const response = await route.fetch();
     const body = await response.json();
-    if (req.owner) polls.push(req);
     if (req.cancelPublication && body.ok) revoked.push(req.cancelPublication);
     await barrier({ req, body });
     await route.fulfill({ response });
@@ -169,11 +171,10 @@ test("queued power-off belongs to exactly one sharing session, even with a delay
   await ui.page.locator("#lamp-group").press("Tab");
   await ui.share();
   hold.resume();
-  await f.until(
-    () =>
-      f.packets.length ||
-      (f.status().ready && f.status().last?.status === "expired"),
-  );
+  await f.until(() => {
+    const { ready, last } = f.status();
+    return f.packets.length || (ready && last?.status === "expired");
+  });
   assert.equal(f.packets.length, 0, "group 1 command reached group 2");
   assert.ok(f.polls.some((r) => r.release && r.owner === oldOwner));
   assert.notEqual(oldOwner, f.polls.at(-1).owner);
@@ -277,9 +278,10 @@ test("a dispatched command cannot move with its window while the radio reservati
   await ui.page.locator("#lamp-group").fill("2");
   await ui.page.locator("#lamp-group").press("Tab");
   await ui.share();
-  await f.until(
-    () => f.status().ready && f.status().last?.status === "unknown",
-  );
+  await f.until(() => {
+    const { ready, last } = f.status();
+    return ready && last?.status === "unknown";
+  });
   f.cli("--live", "direct", "dim", "5");
   await f.until(() => f.status().last?.status === "dispatched");
   hold.resume();
