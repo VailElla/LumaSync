@@ -7,7 +7,7 @@
 
 常亮灯控制应用，适用于 **Windows · Android · iOS · macOS**
 
-**0.1.2** · [下载最新版本](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.3** · [下载最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 安装
 
@@ -17,6 +17,10 @@
 - **iOS 17+** — 仅提供源码。 先运行 `python3 scripts/assets.py` 生成资源。用 Xcode 打开 `App/apple/LumaSync.xcodeproj`，选择自己的签名团队，签名后在设备上运行。
 
 ## 首次连接
+
+如果灯具在开灯时配对遥控器，请在 Windows 或 Android 上点「开灯配对」。只给目标灯通电，重新开灯后立即点「配对」，再试调到 5%。看到亮度变化后再保存。使用 macOS 或 iOS 时，先在附近的 Windows 电脑上打开 LumaSync，在「设置」中点「开启蓝牙中继」，再在苹果设备上点「通过电脑配对」。使用期间请保持电脑端运行。
+
+打开已保存的灯组即可调光。要用旋钮控制，请点「手持主控联动」，连接主控，选择主控上的组并点「开始联动」。界面显示已发出信号时，仍需看灯光是否发生变化。
 
 打开灯具和蓝牙，在「灯具」中点「查找附近设备」，选择灯光控制器。点「读取状态」，收到回复后点「去调光」，即可设置开关、亮度和色温。未连接时可在本机编辑草稿。
 

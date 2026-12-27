@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 mod commands;
+mod publisher;
 mod serial;
 mod server;
 mod session;
@@ -38,6 +39,17 @@ fn run(args: &[String], json_mode: bool) -> Result<Value> {
             return Err("Use --send and explicit --scope for a direct serial write".into());
         }
         return serial::exchange(port, scope.ok_or("Select CRC scope")?, frame);
+    }
+    if let ["direct", args @ ..] = a {
+        if live {
+            let intent = publisher::intent(args)?;
+            let path = match path {
+                Some(p) => p,
+                None => session::default_path()?,
+            };
+            return session::transact(&path, |s| s.queue_direct(intent));
+        }
+        return publisher::command(args, send);
     }
     if send && !live {
         return Err("Use --live for the shared bridge or --send for serial".into());

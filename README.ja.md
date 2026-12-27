@@ -7,7 +7,7 @@
 
 定常光ライト制御アプリ · **Windows · Android · iOS · macOS**
 
-**0.1.2** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.3** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## インストール
 
@@ -17,6 +17,10 @@
 - **iOS 17+** — ソースコードのみです。 先に `python3 scripts/assets.py` でリソースを生成します。Xcode で `App/apple/LumaSync.xcodeproj` を開き、自分の開発チームを選択して署名し、端末で実行します。
 
 ## 初回接続
+
+電源を入れたときにリモコンとペアリングする照明では、Windows または Android で **Pair at power-on** を選びます。対象の照明だけを点灯し、すぐに **Pair** を押して明るさを 5% に設定します。変化を確認してから保存してください。macOS または iOS では、近くの Windows PC の LumaSync で **Settings → Start relay** を選び、Apple デバイスで **Pair via computer** を押します。使用中は Windows アプリを起動したままにしてください。
+
+保存したグループを開いて調光できます。ダイヤルを使う場合は **Link a handheld controller** で手持ちのコントローラーを接続し、グループを選んで **Start following** を押します。送信後は実際の照明の変化を確認してください。
 
 ライトと Bluetooth をオンにし、**Devices** で **Find nearby devices** を選び、照明コントローラーを指定します。**Read status** で応答を確認してから **Adjust light** で電源、明るさ、色温度を設定します。未接続時は端末内で下書きを編集できます。
 

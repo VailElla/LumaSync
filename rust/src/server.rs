@@ -74,7 +74,7 @@ fn serve_request(mut req: Request, path: &Path) {
     let (mime, body) = if header(&req, "Host") != Some(ADDRESS) {
         status = 403;
         ("text/plain", "Forbidden".to_string())
-    } else if req.method() == &Method::Post && req.url() == "/session" {
+    } else if req.method() == &Method::Post && matches!(req.url(), "/session" | "/broadcast") {
         if header(&req, "Origin") != Some(ORIGIN)
             || header(&req, "X-LumaSync") != Some("1")
             || !matches!(req.body_length(), Some(1..=1_048_576))
@@ -82,6 +82,7 @@ fn serve_request(mut req: Request, path: &Path) {
             status = 403;
             ("text/plain", "Forbidden".into())
         } else {
+            let broadcast = req.url() == "/broadcast";
             let mut buf = vec![];
             let result = req
                 .as_reader()
@@ -89,7 +90,13 @@ fn serve_request(mut req: Request, path: &Path) {
                 .read_to_end(&mut buf)
                 .map_err(|e| e.to_string())
                 .and_then(|_| serde_json::from_slice(&buf).map_err(|_| "Expected JSON".into()))
-                .and_then(|v| session::transact(path, |s| s.ui(v)));
+                .and_then(|v| {
+                    if broadcast {
+                        crate::publisher::request(v, Some(path))
+                    } else {
+                        session::transact(path, |s| s.ui(v))
+                    }
+                });
             ("application/json", response(result).to_string())
         }
     } else if let (Method::Get | Method::Head, Some((mime, asset))) =
@@ -136,8 +143,21 @@ pub fn serve(path: PathBuf, open: bool, json_mode: bool) -> Result<Value> {
         println!("LumaSync  {url}   Ctrl+C to stop")
     }
     let _ = std::io::stdout().flush();
+    // Keep the radio on one WinRT thread. Heartbeats and releases must
+    // still reach the session while a queued relay write holds the adapter.
+    let (radio, requests) = std::sync::mpsc::channel();
+    let radio_path = path.clone();
+    std::thread::spawn(move || {
+        for request in requests {
+            serve_request(request, &radio_path);
+        }
+    });
     for request in server.incoming_requests() {
-        serve_request(request, &path);
+        if request.method() == &Method::Post && request.url() == "/broadcast" {
+            radio.send(request).map_err(|_| "Radio worker stopped")?;
+        } else {
+            serve_request(request, &path);
+        }
     }
     Err("Server stopped".into())
 }

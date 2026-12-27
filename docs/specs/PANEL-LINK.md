@@ -2,7 +2,7 @@
 
 LumaSync targets **continuous lights**. A user turns a dial on a handheld controller, LumaSync receives the changed settings and forwards them to a separately selected light. LumaFlash owns firmware changes, camera exposure, flash groups and shooting synchronization. LumaSync owns discovery, light output, scene editing and optional panel input. The exposure reference code and test fixtures are for development only. Preserve older studio files when upgrading.
 
-The requested workflow starts on the X3 Pro and targets a GC150 continuous light. This is a product requirement. Device compatibility and optical output remain unverified. The first test must establish that events from the panel reach the phone. The second must establish that a lamp changes in response. Passing one does not imply the other.
+The requested workflow starts on the X3 Pro and targets a GC150 continuous light. This is a product requirement. Device compatibility and optical output remain unverified. The first test must establish that events from the panel reach the client. The second must establish that a lamp changes in response. Passing one does not imply the other.
 
 ## Panel input v1
 
@@ -33,6 +33,12 @@ F0 BE 08 01 02 03 0A 00 05 41 01 6C
 A separate firmware replay produced `F0 BE 08 01 02 01 0A 01 28 2B 04 8B` for 4300 K and `F0 BE 08 01 02 02 0A 01 34 2A 02 3A` for 52% brightness at the serial output boundary. The replay did not cover the Bluetooth module or optical output. Ignore a two-byte `F0 BE` acknowledgement.
 
 Bind one input group to a separate output. Ignore unbound groups, malformed events, duplicates and status/echo messages (`B9` and `BA`). A disconnect discards the binding, queued changes and partial frames. Reconnecting must not replay a previous change. Never feed the output back to the input.
+
+## Direct lamp route
+
+The handheld is the input. For lights using the [manufacturer format](BLE-TRANSPORT-SPEC.md#white-light-packets), the app publishes commands itself on Windows or Android. Apple clients can use a [Windows relay](../architecture/CROSS-PLATFORM.md#white-light-output-without-a-controller). No `B1` write to the handheld is part of this route. A lamp must first be paired to the sender and its selected group.
+
+For example, bind input A (10) to lamp group 1. The 4300 K touch event produces only command `46`, step 42 (4296 K on the wire). The 52% touch event produces only `43` with value 52. A power-off event produces only `42`. A combined change to on, 4600 K and 5% yields `41`, `46` step 50 and `43` value 5 in that order. Only lamp packets consume the lamp sequence number. The handheld sequence is used independently to suppress duplicate input.
 
 ## Hardware evidence
 

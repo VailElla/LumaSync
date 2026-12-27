@@ -7,7 +7,7 @@
 
 지속광 조명 제어 앱 · **Windows · Android · iOS · macOS**
 
-**0.1.2** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.3** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 설치
 
@@ -17,6 +17,10 @@
 - **iOS 17+** — 소스 코드만 제공합니다. 먼저 `python3 scripts/assets.py`를 실행해 리소스를 생성하세요. Xcode에서 `App/apple/LumaSync.xcodeproj` 파일을 열고 본인의 서명 팀을 선택한 다음 직접 서명하여 기기에서 실행하세요.
 
 ## 처음 연결하기
+
+전원을 켤 때 리모컨과 페어링하는 조명이라면 Windows 또는 Android에서 **Pair at power-on**을 선택하세요. 대상 조명만 켜고 즉시 **Pair**를 누른 다음 밝기를 5%로 조절해 보세요. 밝기가 바뀐 것을 확인한 후 저장하세요. macOS 또는 iOS에서는 먼저 주변 Windows 컴퓨터의 LumaSync에서 **Settings → Start relay**를 선택하고 Apple 기기에서 **Pair via computer**를 누르세요. 사용하는 동안 Windows 앱을 계속 실행해 두세요.
+
+저장한 그룹을 열어 조명을 조절할 수 있습니다. 다이얼을 사용하려면 **Link a handheld controller**에서 컨트롤러를 연결하고 그룹을 선택한 다음 **Start following**을 누르세요. 신호를 보낸 후 조명이 실제로 바뀌는지 확인하세요.
 
 조명과 블루투스를 켜고 **Devices**에서 **Find nearby devices**를 눌러 조명 컨트롤러를 선택하세요. **Read status**로 응답을 확인한 다음 **Adjust light**에서 전원, 밝기와 색온도를 설정하세요. 연결 전에는 기기에 초안을 저장할 수 있습니다.
 

@@ -7,7 +7,7 @@
 
 Continuous lighting controls for **Windows · Android · iOS · macOS**
 
-**0.1.2** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.3** · [Download the latest release](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 
@@ -17,6 +17,10 @@ Continuous lighting controls for **Windows · Android · iOS · macOS**
 - **iOS 17+** — Source only. Generate the assets with `python3 scripts/assets.py` first. Open `App/apple/LumaSync.xcodeproj` in Xcode, select your signing team, then build and run on your device.
 
 ## First connection
+
+For a compatible light that pairs with a remote at power-on, choose **Pair at power-on** on Windows or Android. Switch on only the intended light, tap **Pair**, then try 5% brightness. Save the light only after you see a change. On macOS or iOS, first choose **Settings → Start relay** in LumaSync on a nearby Windows computer, then **Pair via computer** on the Apple device. Keep the Windows app running.
+
+Open the saved group to adjust the light, or choose **Link a handheld controller**, connect the handheld, select its group and start following. A sent signal does not confirm light output.
 
 Turn on the light and Bluetooth. In **Devices**, choose **Find nearby devices** and select your controller. Choose **Read status**, then **Adjust light** to set the power, brightness and color temperature. With no connection, edits stay in a local draft.
 

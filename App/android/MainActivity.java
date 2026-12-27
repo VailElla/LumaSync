@@ -138,9 +138,14 @@ public final class MainActivity extends Activity {
         switch (req.getString("op")) {
             case "close": if(pending!=null && choose(pending)==radio)pending=null; radio.close(); break;
             case "scan":
-                boolean beacon = "E".equals(req.getString("profile"));
+                if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+                    radio.error("Bluetooth LE unsupported");return;
+                }
+                boolean direct = "Direct".equals(req.getString("profile"));
+                boolean beacon = direct || "E".equals(req.getString("profile"));
                 String[] needs = Build.VERSION.SDK_INT < 31 ?
-                    new String[]{permission.ACCESS_FINE_LOCATION} : beacon ?
+                    (direct ? new String[0] : new String[]{permission.ACCESS_FINE_LOCATION}) : direct ?
+                    new String[]{permission.BLUETOOTH_ADVERTISE,permission.BLUETOOTH_CONNECT} : beacon ?
                     new String[]{permission.BLUETOOTH_ADVERTISE,permission.BLUETOOTH_CONNECT,permission.BLUETOOTH_SCAN} :
                     new String[]{permission.BLUETOOTH_SCAN,permission.BLUETOOTH_CONNECT};
                 for (String name : needs) {
@@ -151,7 +156,11 @@ public final class MainActivity extends Activity {
                 radio.start(req,beacon); break;
             case "select": radio.select(req.getInt("id")); break;
             case "write": radio.write(bytes(req.getString("hex"))); break;
-            case "advertise": radio.advertise(bytes(req.getString("hex"))); break;
+            case "advertise":
+                if (System.currentTimeMillis() >= req.optLong("expiresAt", Long.MAX_VALUE)) {
+                    radio.error("Delivery expired"); return;
+                }
+                radio.advertise(bytes(req.getString("hex"))); break;
             default: radio.error("Unsupported operation");
         }
     }
@@ -189,7 +198,7 @@ public final class MainActivity extends Activity {
         BluetoothGatt gatt;
         BluetoothGattCharacteristic writer, reader;
         UUID service, writeID, notifyID;
-        boolean beacon, writing, inspecting;
+        boolean beacon, direct, writing, inspecting;
         ScanCallback scan;
         AdvertiseCallback advertising;
 
@@ -215,13 +224,18 @@ public final class MainActivity extends Activity {
             close();
             BluetoothManager manager=getSystemService(BluetoothManager.class);
             BluetoothAdapter adapter=manager==null ? null : manager.getAdapter();
-            if (adapter==null || !adapter.isEnabled()) {error("Bluetooth is off or unavailable");return;}
+            if (adapter==null) {
+                error("Bluetooth LE unsupported");return;
+            }
+            if (!adapter.isEnabled()) {error("Bluetooth is off");return;}
             beacon=isBeacon;
+            direct="Direct".equals(request.optString("profile"));
             inspecting="Nearby".equals(request.optString("profile"));
             if (beacon) {
                 advertiser=adapter.getBluetoothLeAdvertiser();
                 if (advertiser==null) {error("BLE advertising unavailable");return;}
                 emit("ready");
+                if (direct) return;
             } else if (!inspecting) {
                 service=UUID.fromString(request.getString("service"));
                 writeID=UUID.fromString(request.getString("write"));
@@ -341,11 +355,22 @@ public final class MainActivity extends Activity {
             }
             if(advertising!=null)advertiser.stopAdvertising(advertising);
             advertising=new AdvertiseCallback(){
-                @Override public void onStartSuccess(AdvertiseSettings s){emit("notice","text","Advertising · 1 s");}
-                @Override public void onStartFailure(int code){error("Advertising failed");}
+                @Override public void onStartSuccess(AdvertiseSettings s) {
+                    if (advertising != this) return;
+                    if (!direct) {emit("notice","text","Advertising · 1 s");return;}
+                    handler.postDelayed(() -> {
+                        if (advertising != this) return;
+                        try {
+                            advertiser.stopAdvertising(this);
+                            advertising=null;
+                            emit("published");
+                        } catch (RuntimeException e) {error("Advertising failed");}
+                    }, data[14]==0x10 ? 1200 : 350);
+                }
+                @Override public void onStartFailure(int code){if(advertising==this)error("Advertising failed");}
             };
             AdvertiseData payload=new AdvertiseData.Builder().addManufacturerData(78,Arrays.copyOfRange(data,4,20)).build();
-            AdvertiseSettings settings=new AdvertiseSettings.Builder().setConnectable(false).setTimeout(1000)
+            AdvertiseSettings settings=new AdvertiseSettings.Builder().setConnectable(false).setTimeout(direct ? 3000 : 1000)
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY).build();
             advertiser.startAdvertising(settings,payload,advertising);
         }

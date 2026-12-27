@@ -36,12 +36,30 @@ def verify(exe):
             data = json.loads(result.stdout)
             assert data["ok"] == (not fail), (args, data)
             return data.get("result")
-        assert call("version") == "0.1.2"
+        assert call("version") == "0.1.3"
         assert call("devices") == []
         assert call("mock", "devices")[0]["id"] == "mock"
         assert call("panel", "decode", "F0BE080102010A01282B048B")["cct"] == 43
         assert call("panel", "decode", "F0BE080102020A01342A023A")["dim"] == 52
         call("panel", "decode", "F0BE", fail=True)
+        def direct(*args, fail=False):
+            return call("direct", "123456", "1", "7", *args, fail=fail)
+        assert direct("pair")["packets"] == ["13FF4E007F6D3F650705FFFFFFFE101234560100"]
+        assert direct("dim", "5") == {"status":"encoded","packets":["13FF4E007F6D3F65070512345601430001000500"],"nextSequence":8}
+        assert direct("cct", "4600")["packets"] == ["13FF4E007F6D3F65070512345601460001320000"]
+        assert direct("follow","10","F0BE080102010A01282B048B") == direct("cct", "4300")
+        assert direct("follow","A","F0BE080102020A01342A023A") == direct("dim", "52")
+        assert direct("follow","10","F0BE080102030A000541016C") == direct("off")
+        assert direct("follow","11","F0BE080102010A01052E0712") == {"status":"ignored","packets":[],"nextSequence":7}
+        wrap = call("direct","123456","1","255","follow","10","F0BE080102010A01052E0712")
+        assert [int(p[16:18],16) for p in wrap["packets"]] == [255,0,1]
+        assert [p[28:30] for p in wrap["packets"]] == ["41","46","43"] and wrap["nextSequence"] == 2
+        direct("follow","10","F0BE",fail=True)
+        direct("follow","10","F0BE080102020A01342A023B",fail=True)
+        direct("dim","101",fail=True)
+        direct("cct","46",fail=True)
+        call("direct","1234","1","7","on",fail=True)
+        call("--live","direct","dim","5",fail=True)
         settings = call("status")["settings"]
         assert settings["modeling"] and not settings["overdrive"] and not settings["low"]
         assert settings["ttl"] == "standard"
@@ -144,6 +162,7 @@ def verify(exe):
             link = {"owner":"12"*16,"scope":"exclude"}
             assert ui(**link)["ok"]
             assert call("devices") == [{"id":"live","protocol":"SerialBridgeV1"}]
+            call("--live","direct","dim","5",fail=True)
             queued = call("--live","bridge","query")
             assert queued["status"] == "queued"
             delivery = ui(**link)["result"]["delivery"]
@@ -161,6 +180,45 @@ def verify(exe):
             assert call("--live","bridge","query")["tx"] == "F0B60100D8"
             assert ui(**known, release=True)["ok"]
             assert call("devices") == []
+            publisher = {"owner":"56"*16,"direct":True}
+            assert ui(**publisher)["ok"]
+            assert call("devices") == [{"id":"live","protocol":"ProfileE"}]
+            call("--live","bridge","query",fail=True)
+            call("--live","direct","pair",fail=True)
+            revision = ui()["result"]["revision"]
+            assert ui(reserve={"seed":255})["result"]["seq"] == 255
+            assert ui(reserve={"seed":255})["result"]["seq"] == 0
+            assert ui()["result"]["revision"] == revision
+            for command,expected in [(("dim","5"),{"command":"dim","value":5}),
+                                     (("cct","4600"),{"command":"temperature","value":4600}),
+                                     (("on",),{"command":"on"}),(("off",),{"command":"off"})]:
+                tx=call("--live","direct",*command)
+                assert tx["status"]=="queued" and tx["intent"]==expected and "tx" not in tx
+                item=ui(**publisher)["result"]["delivery"]
+                assert item["id"]==tx["id"]
+                ticket = {"owner":publisher["owner"], "id":item["id"]}
+                assert not ui(reserve={"seed":4,"ticket":dict(ticket, owner=known["owner"])})["ok"]
+                reserved = ui(reserve={"seed":4,"ticket":ticket})["result"]
+                assert 0 < reserved["expiresAt"] <= item["expiresAt"]
+                assert ui(**publisher)["result"]["delivery"] is None
+                assert not ui(**publisher,receipt={"id":tx["id"],"status":"acknowledged","response":"F0B1"})["ok"]
+                assert ui(**publisher,receipt={"id":tx["id"],"status":"advertised"})["ok"]
+                assert call("bridge","status")["last"]["status"] == "advertised"
+                assert not ui(reserve={"seed":4,"ticket":ticket})["ok"]
+            assert ui(**known, release=True)["ok"]
+            assert call("bridge","status")["direct"]
+            call("--live","direct","off")
+            late = ui(**publisher)["result"]["delivery"]
+            assert ui(**publisher,release=True)["ok"]
+            assert ui(owner="ab"*16,direct=True)["ok"]
+            stale = {"owner":publisher["owner"],"id":late["id"]}
+            assert not ui(reserve={"seed":4,"ticket":stale})["ok"]
+            assert call("bridge","status")["last"]["status"] == "unknown"
+            publisher = {"owner":"ab"*16,"direct":True}
+            call("--live","direct","on")
+            assert ui(**publisher,release=True)["ok"]
+            assert call("bridge","status")["last"]["status"] == "expired"
+            assert call("devices")==[]
             print(json.dumps({"checks":count,"mock":"passed","cli":"passed",
                               "desktop":"concurrency, conflict, shared device, telemetry and assets passed"}))
         finally:

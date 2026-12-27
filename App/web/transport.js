@@ -25,6 +25,103 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return Luma.rust("profile", { id, data: body });
     throw Error("Unsupported packet");
   }
+  const windows =
+    !native &&
+    location.origin === "http://127.0.0.1:43167" &&
+    /Win/i.test(navigator.platform);
+  const viaRelay =
+    !!window.webkit?.messageHandlers?.lighting && !window.AndroidBridge;
+  const relay = {
+    service: "a0788c80-c6fd-4c57-8d63-482fa2f3b913",
+    write: "a0788c81-c6fd-4c57-8d63-482fa2f3b913",
+  };
+  async function radio(op, packet, guard) {
+    if (!windows) throw Error("Advertising unavailable");
+    const result = await (
+      await fetch("/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-LumaSync": "1" },
+        body: JSON.stringify({ op, packet, ...guard }),
+        cache: "no-store",
+      })
+    ).json();
+    if (!result.ok) throw Error(result.error);
+    return result.result;
+  }
+
+  // Keep one locally generated transmitter ID across restarts. The lamp
+  // group, the handheld group and the application scene are independent.
+  class Transmitter {
+    constructor() {
+      this.key = "lumasync.broadcast.v1";
+      const saved = this.read();
+      this.id =
+        saved?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(3)));
+      this.seq = saved?.seq ?? 0;
+      this.group = saved?.group ?? 1;
+      this.groups = new Set(saved?.groups);
+    }
+    read() {
+      let saved;
+      try {
+        saved = JSON.parse(localStorage.getItem(this.key));
+      } catch {}
+      const byte = (n) => Number.isInteger(n) && n >= 0 && n < 256;
+      if (
+        !Array.isArray(saved?.id) ||
+        saved.id.length !== 3 ||
+        !saved.id.every(byte)
+      )
+        return;
+      return {
+        id: saved.id,
+        seq: byte(saved.seq) ? saved.seq : 0,
+        group: byte(saved.group) ? saved.group : 1,
+        groups: Array.isArray(saved.groups) ? saved.groups.filter(byte) : [],
+      };
+    }
+    // Persist only the change made by this window. Other windows can have
+    // different selected groups but must not undo each other's saved lamps.
+    save({ confirmed, next } = {}) {
+      const saved = this.read();
+      const id = saved?.id ?? this.id;
+      const seq = next ?? saved?.seq ?? this.seq;
+      const groups = new Set(saved?.groups ?? this.groups);
+      if (confirmed === true) groups.add(this.group);
+      if (confirmed === false) groups.delete(this.group);
+      try {
+        localStorage.setItem(
+          this.key,
+          JSON.stringify({ id, group: this.group, seq, groups: [...groups] }),
+        );
+      } catch {
+        throw Error("Transmitter storage unavailable");
+      }
+      Object.assign(this, { id, seq, groups });
+    }
+    get known() {
+      return this.groups.has(this.group);
+    }
+    exclusive(task) {
+      // Coordinate same-origin windows even when two separate UI processes
+      // are open. Desktop sequence allocation also uses the Rust file lock.
+      return navigator.locks ? navigator.locks.request(this.key, task) : task();
+    }
+    packet(intent, sequence, test) {
+      const stored = this.read();
+      if (!test && !stored?.groups.includes(this.group))
+        throw Error("Connection changed");
+      const id = stored?.id ?? this.id;
+      const seq = sequence ?? stored?.seq ?? this.seq;
+      const packet = Luma.rust("advertisement", {
+        output: { id, group: this.group },
+        seq,
+        intent,
+      });
+      this.save({ next: (seq + 1) % 256 });
+      return packet;
+    }
+  }
   const channels = new Map();
   window.lumaEvent = (e) => channels.get(e.channel || "light")?.event(e);
   class Link {
@@ -55,6 +152,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.devices = [];
       this.scanning = this.connecting = false;
     }
+    get direct() {
+      return this.ready && this.profile === "Direct";
+    }
     get bridge() {
       return this.ready && this.profile === "Bridge";
     }
@@ -66,12 +166,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.scanning = false;
       this.timer = setTimeout(
         () => this.event({ type: "error", text: "Connection timed out" }),
-        15000,
+        this.profile === "Direct" ? 60000 : 15000,
       );
       this.onEvent({ type: "connecting" });
     }
     async close() {
       const { reader, port, device } = this;
+      this.cancelPublication();
       this.keys.clear();
       if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
@@ -86,6 +187,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         const name = this.name;
         this.close();
         this.onEvent({ ...e, name });
+        return;
+      }
+      if (e.type === "published") {
+        if (this.direct) this.pending?.accept();
         return;
       }
       if (e.type === "ready") {
@@ -167,10 +272,68 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }, request.fail);
       });
     }
+    openTransmitter() {
+      return this.connect({
+        kind: viaRelay ? "ble" : "local",
+        profile: "Direct",
+        ...relay,
+      });
+    }
+    cancelPublication(source) {
+      const tx = this.pending;
+      if (!tx?.cancel || (source && source !== tx.source)) return;
+      tx.cancel();
+      tx.cancel = undefined;
+    }
+    publish(packet, guard, source, cancel) {
+      if (!this.direct || this.pending)
+        return Promise.reject(Error("Device unavailable or busy"));
+      return new Promise((resolve, reject) => {
+        let resume;
+        const done = new Promise((settle) => {
+          resume = settle;
+        });
+        const finish = (callback, value) => {
+          if (this.pending !== tx) return;
+          this.pending = null;
+          clearTimeout(timer);
+          callback(value);
+          resume(callback === resolve);
+        };
+        const tx = (this.pending = {
+          done,
+          fail: (error) => finish(reject, error),
+          accept: () => finish(resolve),
+          source,
+          cancel,
+        });
+        const timer = setTimeout(
+          () => this.event({ type: "error", text: "Advertising timed out" }),
+          9000,
+        );
+        if (this.native) {
+          try {
+            this.post({
+              op: viaRelay ? "write" : "advertise",
+              hex: hex(packet),
+              expiresAt: guard.expiresAt,
+            });
+          } catch (error) {
+            tx.fail(error);
+          }
+        } else {
+          radio("publish", packet, guard).then((r) => {
+            if (r.status === "advertised") tx.accept();
+            else tx.fail(Error("Advertising failed"));
+          }, tx.fail);
+        }
+      });
+    }
     async connect({ kind, profile, scope, service, write, notify, path }) {
       if (this.kind !== "idle") throw Error("Disconnect first");
       if (kind === "serial") profile = "Bridge";
       if (profile === "Bridge") this.setCodec(scope);
+      if (profile === "Direct") this.codec = {};
       if (kind === "ble" && !["E", "Nearby"].includes(profile)) {
         const p = profiles[profile] || {};
         service = uuid(p.service || service);
@@ -202,6 +365,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             notify,
             path,
           });
+        } else if (kind === "local") {
+          const session = this.codec;
+          const info = await radio("status");
+          if (session !== this.codec) return;
+          if (!info.available) throw Error("Advertising unavailable");
+          this.event({ type: "ready" });
         } else if (kind === "serial") {
           if (!navigator.serial) throw Error("Web Serial unavailable");
           this.port = await navigator.serial.requestPort();
@@ -355,5 +524,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       }
     }
   }
-  globalThis.Lighting = { Link, validatedBody };
+  globalThis.Lighting = {
+    Link,
+    validatedBody,
+    Transmitter,
+    windows,
+    viaRelay,
+    radio,
+    supportsDirect: !!native || windows,
+  };
 });

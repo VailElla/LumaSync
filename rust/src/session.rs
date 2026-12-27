@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Serialize CLI and UI transactions across processes. Lock a stable sibling,
 //! then replace only the state file so a terminated writer cannot truncate it.
-use lumasync::{domain::*, from, value, wire::*, Result};
+use lumasync::{direct::Command, domain::*, from, value, wire::*, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -12,6 +12,9 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+const SHARE_TTL: u64 = 4_000;
+const DELIVERY_TTL: u64 = 8_000;
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -43,6 +46,11 @@ pub struct Session {
     pub pending: Option<Pending>,
     bridge: Option<Bridge>,
     delivery: Option<Delivery>,
+    // The desktop file lock protects sequence allocation across windows.
+    // Addresses and confirmed lamp groups stay in local client storage.
+    next_sequence: Option<u8>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    publications: BTreeMap<String, Publication>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Bridge {
@@ -50,6 +58,8 @@ struct Bridge {
     scope: Scope,
     #[serde(default)]
     detected: bool,
+    #[serde(default)]
+    direct: bool,
     updated: u64,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,13 +68,19 @@ struct Delivery {
     id: String,
     created: u64,
     frame: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intent: Option<Command>,
     status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     response: Option<String>,
 }
 impl Delivery {
     fn report(&self) -> Value {
-        json!({"id":self.id,"status":self.status,"tx":self.frame,"response":self.response})
+        if let Some(intent) = self.intent {
+            json!({"id":self.id,"status":self.status,"intent":intent})
+        } else {
+            json!({"id":self.id,"status":self.status,"tx":self.frame,"response":self.response})
+        }
     }
     fn active(&self) -> bool {
         matches!(self.status.as_str(), "queued" | "dispatched" | "written")
@@ -84,30 +100,53 @@ struct Receipt {
     status: String,
     response: Option<String>,
 }
+#[derive(Debug, Serialize, Deserialize)]
+struct Ticket {
+    owner: String,
+    id: String,
+}
+#[derive(Debug, Deserialize)]
+struct Reservation {
+    seed: u8,
+    ticket: Option<Ticket>,
+    #[serde(default)]
+    local: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Publication {
+    seq: u8,
+    deadline: u64,
+    ticket: Option<Ticket>,
+}
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct UiRequest {
+    reserve: Option<Reservation>,
+    #[serde(rename = "cancelPublication")]
+    cancel_publication: Option<String>,
     since: Option<u64>,
     changes: Vec<Edit>,
     simulate: Vec<String>,
     owner: Option<String>,
     scope: Option<Scope>,
     detected: bool,
+    direct: bool,
     receipt: Option<Receipt>,
     release: bool,
 }
 impl Session {
     fn expire(&mut self) {
         let time = now();
+        self.publications.retain(|_, p| time < p.deadline);
         if self
             .bridge
             .as_ref()
-            .is_some_and(|b| time.abs_diff(b.updated) > 4000)
+            .is_some_and(|b| time.abs_diff(b.updated) >= SHARE_TTL)
         {
             self.bridge = None;
         }
         if let Some(d) = &mut self.delivery {
-            if d.active() && (time.abs_diff(d.created) > 8000 || self.bridge.is_none()) {
+            if d.active() && (time.abs_diff(d.created) >= DELIVERY_TTL || self.bridge.is_none()) {
                 d.status = if d.status == "queued" {
                     "expired"
                 } else {
@@ -117,8 +156,62 @@ impl Session {
             }
         }
     }
+    /// A dispatched command stays valid only on the same live sharing
+    /// session. A fresh heartbeat cannot revive an expired delivery.
+    fn valid_until(&self, ticket: &Ticket) -> Option<u64> {
+        let bridge = self.bridge.as_ref()?;
+        let delivery = self.delivery.as_ref()?;
+        let end = (bridge.updated + SHARE_TTL).min(delivery.created + DELIVERY_TTL);
+        (bridge.direct
+            && bridge.owner == ticket.owner
+            && delivery.owner == ticket.owner
+            && delivery.id == ticket.id
+            && delivery.intent.is_some()
+            && delivery.status == "dispatched"
+            && now() < end)
+            .then_some(end)
+    }
+    fn reserve(&mut self, request: Reservation) -> Result<Value> {
+        let deadline = match &request.ticket {
+            Some(ticket) => self.valid_until(ticket).ok_or("Delivery expired")?,
+            None => now() + DELIVERY_TTL,
+        };
+        let seq = self.next_sequence.unwrap_or(request.seed);
+        self.next_sequence = Some(seq.wrapping_add(1));
+        let mut reply = json!({"seq":seq,"expiresAt":deadline});
+        if request.local {
+            // Every local write, including manual and dial changes, needs
+            // its own cancellable reservation while the adapter is busy.
+            let id = token();
+            self.publications.insert(
+                id.clone(),
+                Publication {
+                    seq,
+                    deadline,
+                    ticket: request.ticket,
+                },
+            );
+            reply["publication"] = json!(id);
+        }
+        Ok(reply)
+    }
+    pub fn publication_active(&self, id: &str, seq: u8) -> bool {
+        self.publications.get(id).is_some_and(|p| {
+            p.seq == seq
+                && now() < p.deadline
+                && p.ticket
+                    .as_ref()
+                    .is_none_or(|ticket| self.valid_until(ticket).is_some())
+        })
+    }
+    pub fn cancel_publication(&mut self, id: &str) -> Result<Value> {
+        Ok(json!(self.publications.remove(id).is_some()))
+    }
+    pub fn direct(&self) -> bool {
+        self.bridge.as_ref().is_some_and(|b| b.direct)
+    }
     pub fn bridge_status(&self) -> Value {
-        json!({"ready":self.bridge.is_some(),"scope":self.bridge.as_ref().map(|b|b.scope),"last":self.delivery.as_ref().map(Delivery::report)})
+        json!({"ready":self.bridge.is_some(),"direct":self.direct(),"scope":self.bridge.as_ref().filter(|b| !b.direct).map(|b|b.scope),"last":self.delivery.as_ref().map(Delivery::report)})
     }
     pub fn connected_scope(&self) -> Option<Scope> {
         self.bridge.as_ref().map(|b| b.scope)
@@ -132,10 +225,19 @@ impl Session {
     }
     pub fn queue(&mut self, scope: Scope, frame: &[u8]) -> Result<Value> {
         scope.host(frame)?;
+        self.enqueue(scope, frame, None)
+    }
+    pub fn queue_direct(&mut self, intent: Command) -> Result<Value> {
+        self.enqueue(Scope::Include, &[], Some(intent))
+    }
+    fn enqueue(&mut self, scope: Scope, frame: &[u8], intent: Option<Command>) -> Result<Value> {
         let b = self
             .bridge
             .as_ref()
             .ok_or("No active shared bridge. Allow desktop control in Devices first.")?;
+        if b.direct != intent.is_some() {
+            return Err("Command does not match the shared output".into());
+        }
         if b.scope != scope {
             return Err("CRC scope differs from connected bridge".into());
         }
@@ -147,6 +249,7 @@ impl Session {
             id: token(),
             created: now(),
             frame: hex(frame),
+            intent,
             status: "queued".into(),
             response: None,
         };
@@ -161,21 +264,36 @@ impl Session {
         if owner.len() != 32 || !owner.bytes().all(|x| x.is_ascii_hexdigit()) {
             return Err("Invalid session ID".into());
         }
+        if req.release {
+            if self.bridge.as_ref().is_some_and(|b| b.owner == *owner) {
+                self.bridge = None;
+                self.expire();
+            }
+            return Ok(None);
+        }
         if let Some(b) = &self.bridge {
             if b.owner != *owner {
                 return Err("Another window owns the bridge".into());
             }
         }
-        if req.release {
+        let scope = if req.direct {
+            Scope::Include
+        } else {
+            req.scope.ok_or("Missing CRC scope")?
+        };
+        if self
+            .bridge
+            .as_ref()
+            .is_some_and(|b| b.direct != req.direct || b.scope != scope)
+        {
             self.bridge = None;
             self.expire();
-            return Ok(None);
         }
-        let scope = req.scope.ok_or("Missing CRC scope")?;
         self.bridge = Some(Bridge {
             owner: owner.clone(),
             scope,
             detected: req.detected,
+            direct: req.direct,
             updated: now(),
         });
         if let Some(d) = &mut self.delivery {
@@ -185,8 +303,10 @@ impl Session {
             if let Some(r) = &req.receipt {
                 if r.id == d.id && matches!(d.status.as_str(), "dispatched" | "written") {
                     match r.status.as_str() {
-                        "written" | "failed" => d.status = r.status.clone(),
-                        "acknowledged" => {
+                        "failed" => d.status = r.status.clone(),
+                        "advertised" if d.intent.is_some() => d.status = r.status.clone(),
+                        "written" if d.intent.is_none() => d.status = r.status.clone(),
+                        "acknowledged" if d.intent.is_none() => {
                             let bytes = parse(r.response.as_deref().ok_or("Missing reply")?)?;
                             let p = scope.decode(&bytes)?;
                             let sent = parse(&d.frame)?;
@@ -204,7 +324,9 @@ impl Session {
             }
             if d.status == "queued" {
                 d.status = "dispatched".into();
-                return Ok(Some(d.report()));
+                let mut report = d.report();
+                report["expiresAt"] = json!(d.created + DELIVERY_TTL);
+                return Ok(Some(report));
             }
         }
         Ok(None)
@@ -216,6 +338,12 @@ impl Session {
     }
     pub fn ui(&mut self, body: Value) -> Result<Value> {
         let req: UiRequest = from(&body)?;
+        if let Some(id) = req.cancel_publication {
+            return self.cancel_publication(&id);
+        }
+        if let Some(reserve) = req.reserve {
+            return self.reserve(reserve);
+        }
         let mut state = self.snapshot()?;
         // Compare fields independently. A stale slider cannot rewind an unrelated
         // CLI update. Arrays (scenes, steps) are compared as a single unit.

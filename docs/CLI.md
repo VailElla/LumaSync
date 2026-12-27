@@ -15,11 +15,52 @@ No GUI is required for simulation, direct serial I/O or frame tools. Running the
 
 Place `--json` anywhere. Each completed operation prints one UTF-8 JSON object to stdout, with exit 0 and `{"ok":true,"result":…}` for success or exit 2 and `{"ok":false,"error":"…"}` for invalid input or operation failure. A server prints its startup result and stays running. Commands accept decimal integer fields, `on/off`, `true/false` or `1/0` for booleans, and hexadecimal bytes without `0x` prefixes for frames. Quote a name containing spaces.
 
-The native window, browser interface and CLI share the same local studio by default. Run `lumasync --json settings continuous=on` and `lumasync --json dim 40` with **Adjust** open to edit the local draft. The CLI reports `device: mock` for a local protocol exercise. The lamp receives a command only when you explicitly request delivery via `--live` or direct serial output. Edits to different fields merge. A stale edit to the same field refreshes the view and reports a conflict. The UI normally refreshes within about one second. Commands finish independently of the UI. Use `--state FILE` to isolate a test studio across invocations, or `--state :memory:` for one disposable invocation. `LUMASYNC_STATE` overrides the default path for processes started with that environment. The default is `%APPDATA%\LumaSync\studio-v1.json` on Windows and `~/Library/Application Support/LumaSync/studio-v1.json` on macOS.
+The native window, browser interface and CLI share the same local studio by default. Run `lumasync --json settings continuous=on` and `lumasync --json dim 40` with **Adjust** open to edit the local draft. The CLI reports `device: mock` for a local protocol exercise. The CLI requests delivery only with `--live` or with `--send` for a standalone serial write or Windows advertisement. Edits to different fields merge. A stale edit to the same field refreshes the view and reports a conflict. The UI normally refreshes within about one second. Commands finish independently of the UI. Use `--state FILE` to isolate a test studio across invocations, or `--state :memory:` for one disposable invocation. `LUMASYNC_STATE` overrides the default path for processes started with that environment. The default is `%APPDATA%\LumaSync\studio-v1.json` on Windows and `~/Library/Application Support/LumaSync/studio-v1.json` on macOS.
 
-## Connected devices
+## Pairing and direct white light
 
-`devices` returns an empty list until a desktop window shares its current bridge. To connect, choose **Devices → Find nearby devices**, select the controller and choose **Read status**. Under **Advanced controller settings**, turn on **Allow desktop command line control** and confirm. A custom bridge can also be opened from **Connect a controller** with its documented settings.
+In **Devices** on Windows or Android, choose **Pair at power-on**. For an Apple client, open **Settings → Start relay** on a Windows computer with Bluetooth LE peripheral support, then choose **Pair via computer** in the native app. Pair the operating systems if prompted. The computer must stay on with LumaSync running. This Bluetooth link and the following lamp pairing are separate.
+
+1. Select a lamp group if needed. Leave only the intended lamp powered, switch it off and on, then tap **Pair** immediately.
+2. Try 5% brightness, or try 10% if the lamp was already dim. Only save a group after observing a real brightness change. If nothing changes, retry during power-on and check support for [these packets](specs/BLE-TRANSPORT-SPEC.md#white-light-packets).
+3. Release a slider to send its value. **Send brightness & temperature** sends both values, for example after loading a saved scene. Power uses separate commands. A dim level of zero does not send a power-off command.
+4. To use a dial, open **Link a handheld controller**, connect a compatible handheld, select its **input** group and choose **Start following**. Choose **Stop following** to stop. The lamp group is independent of the handheld group.
+
+The transmitter ID and verified groups stay in local app or browser storage. Use the same device and browser profile again. Erasing site data loses the pairing information. Forgetting a group only clears the local saved association.
+
+### Control a saved group from the desktop CLI
+
+Open the saved group in the app, expand **Desktop controls** and allow local command line control. On either desktop, run one live command at a time. Wait for its ID to appear in `result.last.id` with terminal status `advertised` before sending the next. This is a radio completion report. The lamp does not reply.
+
+```sh
+lumasync --json devices
+lumasync --json --live direct dim 5
+lumasync --json bridge status
+lumasync --json --live direct cct 4600
+lumasync --json bridge status
+```
+
+A shared transmitter appears as `{"id":"live","protocol":"ProfileE"}`. Use `--live direct on` or `--live direct off` to switch power. Pairing always requires a separate explicit action. A conventional SerialBridgeV1 command will not be routed to this transmitter. Changing lamp groups or disconnecting stops sharing. Reopening a group starts a new session. A pending command stays with its original session and expires after eight seconds or four seconds without a heartbeat. `expired` means the app never picked it up. With `unknown` the session ended or timed out after dispatch, so check the lamp before retrying. UI windows and `--live direct` use the same sequence counter.
+
+### Encode a packet or send it from Windows
+
+`direct ID GROUP SEQ ACTION` accepts a three-byte transmitter ID in hexadecimal, a decimal lamp group 0–255 and a starting sequence 0–255. Use a different ID for each independent controller. The ID below is fictitious. The examples are offline by default on both desktops.
+
+```sh
+lumasync --json direct 123456 1 7 pair
+lumasync --json direct 123456 1 8 dim 5
+lumasync --json direct 123456 1 9 cct 4600
+lumasync --json direct 123456 1 10 follow A F0BE080102020A01342A023A
+lumasync --json direct 123456 1 11 off
+```
+
+Actions are `pair`, `on`, `off`, `dim 0..100`, `cct 2700..6500` in kelvin, or `follow INPUT_GROUP EVENT_HEX`. Input groups are decimal 0–15, with letters A–F accepted for 10–15. A complete [panel event](specs/PANEL-LINK.md) on the selected group yields zero to three advertising elements. The offline command is stateless. A caller feeding it a stream must handle fragmentation and duplicates, as the graphical client does.
+
+The result gives `packets` as complete hexadecimal AD elements, `nextSequence` for the next command, and status `encoded` or `ignored`. On Windows, `lumasync --json direct status` checks the local adapter. Add `--send` to a packet command to actually transmit from that adapter. Use the same ID and group as the lamp pairing. An error partway through a batch does not undo signals already sent. Keep the computer close to the lamp and check the actual light. No standalone command starts a relay.
+
+## Connected controllers
+
+`devices` returns an empty list until a desktop window shares its current output. To connect, choose **Devices → Find nearby devices**, select the controller and choose **Read status**. Under **Advanced controller settings**, turn on **Allow desktop command line control** and confirm. A custom bridge can also be opened from **Connect a controller** with its documented settings.
 
 ```sh
 lumasync --json devices
