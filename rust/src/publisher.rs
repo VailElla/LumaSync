@@ -93,18 +93,22 @@ pub fn request(input: Value, path: Option<&Path>) -> Result<Value> {
     } else {
         &[]
     };
-    let ticket: Option<crate::session::Ticket> = from(&input["ticket"])?;
+    let publication = if let (Some(path), "publish") = (path, op) {
+        Some((
+            path,
+            input["publication"]
+                .as_str()
+                .ok_or("Missing radio reservation")?,
+        ))
+    } else {
+        None
+    };
     let deadline = input["expiresAt"].as_u64().unwrap_or(u64::MAX);
     let valid = || {
-        if let Some(ticket) = &ticket {
-            // A switch to another lamp or a release may have happened while
-            // the Windows adapter was busy with a relay packet.
-            let Some(file) = path else {
-                return false;
-            };
-            if !crate::session::transact(file, |s| Ok(json!(s.valid_until(ticket).is_some())))
-                .is_ok_and(|ok| ok == true)
-            {
+        // The desktop can revoke this write while it waits behind a relay
+        // packet, even if the command came from a dial or the local UI.
+        if let Some((file, id)) = publication {
+            if !publication_active(file, id, packet[4]) {
                 return false;
             }
         }
@@ -114,14 +118,18 @@ pub fn request(input: Value, path: Option<&Path>) -> Result<Value> {
         return Err("Delivery expired".into());
     }
     #[cfg(windows)]
-    {
-        radio::request(op, packet, valid).map_err(|e| e.to_string())
-    }
+    let result = radio::request(op, packet, valid).map_err(|e| e.to_string());
     #[cfg(not(windows))]
-    {
-        let _ = packet;
-        Err("Direct advertising requires a Windows Bluetooth adapter".into())
+    let result = Err("Direct advertising requires a Windows Bluetooth adapter".into());
+    if let Some((file, id)) = publication {
+        crate::session::transact(file, |s| s.cancel_publication(id))?;
     }
+    result
+}
+
+fn publication_active(file: &Path, id: &str, seq: u8) -> bool {
+    crate::session::transact(file, |s| Ok(json!(s.publication_active(id, seq))))
+        .is_ok_and(|active| active == true)
 }
 
 // Local output and the Bluetooth relay share one transmitter. Checking before
@@ -392,6 +400,47 @@ mod tests {
     };
 
     #[test]
+    fn local_write_revoked_while_waiting_cannot_claim_the_radio_on_reconnect() {
+        use crate::session::{token, transact};
+        use serde_json::json;
+        let dir = std::env::temp_dir().join(format!("lumasync-radio-{}", token()));
+        std::fs::create_dir(&dir).unwrap();
+        let state = dir.join("studio.json");
+        let reserve = || {
+            transact(&state, |s| {
+                s.ui(json!({"reserve": {"local": true, "seed":255}}))
+            })
+            .unwrap()
+        };
+        let first = reserve();
+        let id = first["publication"].as_str().unwrap();
+        let radio = Mutex::new(());
+        let ready = Barrier::new(2);
+        let valid = || super::publication_active(&state, id, 255);
+        assert!(!super::publication_active(&state, id, 0));
+        std::thread::scope(|scope| {
+            let adapter = radio.lock().unwrap();
+            let waiting = scope.spawn(|| {
+                let initially_connected = valid();
+                ready.wait();
+                assert!(initially_connected);
+                radio_slot(&radio, valid).is_some()
+            });
+            ready.wait();
+            transact(&state, |s| s.ui(json!({"cancelPublication":id}))).unwrap();
+            let next = reserve();
+            assert!(super::publication_active(
+                &state,
+                next["publication"].as_str().unwrap(),
+                0
+            ));
+            drop(adapter);
+            assert!(!waiting.join().unwrap());
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn disconnected_relay_drops_a_waiting_write_even_while_service_is_running() {
         let radio = Mutex::new(());
         let service = AtomicBool::new(true);
@@ -401,8 +450,9 @@ mod tests {
         std::thread::scope(|scope| {
             let manual = radio.lock().unwrap();
             let relay = scope.spawn(|| {
-                assert!(valid());
+                let initially_connected = valid();
                 ready.wait();
+                assert!(initially_connected);
                 radio_slot(&radio, valid).is_some()
             });
             ready.wait();

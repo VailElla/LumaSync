@@ -39,6 +39,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             headers: { "Content-Type": "application/json", "X-LumaSync": "1" },
             body,
             cache: "no-store",
+            keepalive: !!request.cancelPublication,
           })
         ).json();
     if (!response.ok) throw Error(response.error);
@@ -70,13 +71,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (enabled === this.sharing) return;
       // Re-enabling the switch, even on the same group, is a new lease.
       // Do not let a slow poll erase the outstanding release.
-      if (this.owner) this.revoked.push(this.owner);
+      if (this.owner) {
+        this.link.cancelPublication(this.owner);
+        this.revoked.push(this.owner);
+      }
       this.owner = enabled ? newOwner() : null;
       this.receipt = undefined;
       this.schedule(0);
     }
     reserve(seed, ticket) {
-      return post({ reserve: { seed, ticket } });
+      return post({ reserve: { seed, ticket, local: Lighting.windows } });
+    }
+    cancelPublication(id) {
+      // Send immediately, even during a slow poll or when the tab closes.
+      return post({ cancelPublication: id }).catch((e) =>
+        this.report(e.message),
+      );
     }
     deliver(d, owner) {
       const codec = this.link.codec;

@@ -49,6 +49,8 @@ pub struct Session {
     // The desktop file lock protects sequence allocation across windows.
     // Addresses and confirmed lamp groups stay in local client storage.
     next_sequence: Option<u8>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    publications: BTreeMap<String, Publication>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Bridge {
@@ -98,8 +100,8 @@ struct Receipt {
     status: String,
     response: Option<String>,
 }
-#[derive(Debug, Deserialize)]
-pub struct Ticket {
+#[derive(Debug, Serialize, Deserialize)]
+struct Ticket {
     owner: String,
     id: String,
 }
@@ -107,11 +109,21 @@ pub struct Ticket {
 struct Reservation {
     seed: u8,
     ticket: Option<Ticket>,
+    #[serde(default)]
+    local: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Publication {
+    seq: u8,
+    deadline: u64,
+    ticket: Option<Ticket>,
 }
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 struct UiRequest {
     reserve: Option<Reservation>,
+    #[serde(rename = "cancelPublication")]
+    cancel_publication: Option<String>,
     since: Option<u64>,
     changes: Vec<Edit>,
     simulate: Vec<String>,
@@ -125,6 +137,7 @@ struct UiRequest {
 impl Session {
     fn expire(&mut self) {
         let time = now();
+        self.publications.retain(|_, p| time < p.deadline);
         if self
             .bridge
             .as_ref()
@@ -145,7 +158,7 @@ impl Session {
     }
     /// A dispatched command stays valid only on the same live sharing
     /// session. A fresh heartbeat cannot revive an expired delivery.
-    pub fn valid_until(&self, ticket: &Ticket) -> Option<u64> {
+    fn valid_until(&self, ticket: &Ticket) -> Option<u64> {
         let bridge = self.bridge.as_ref()?;
         let delivery = self.delivery.as_ref()?;
         let end = (bridge.updated + SHARE_TTL).min(delivery.created + DELIVERY_TTL);
@@ -159,13 +172,40 @@ impl Session {
             .then_some(end)
     }
     fn reserve(&mut self, request: Reservation) -> Result<Value> {
-        let deadline = match request.ticket {
-            Some(ticket) => self.valid_until(&ticket).ok_or("Delivery expired")?,
+        let deadline = match &request.ticket {
+            Some(ticket) => self.valid_until(ticket).ok_or("Delivery expired")?,
             None => now() + DELIVERY_TTL,
         };
         let seq = self.next_sequence.unwrap_or(request.seed);
         self.next_sequence = Some(seq.wrapping_add(1));
-        Ok(json!({"seq":seq,"expiresAt":deadline}))
+        let mut reply = json!({"seq":seq,"expiresAt":deadline});
+        if request.local {
+            // Every local write, including manual and dial changes, needs
+            // its own cancellable reservation while the adapter is busy.
+            let id = token();
+            self.publications.insert(
+                id.clone(),
+                Publication {
+                    seq,
+                    deadline,
+                    ticket: request.ticket,
+                },
+            );
+            reply["publication"] = json!(id);
+        }
+        Ok(reply)
+    }
+    pub fn publication_active(&self, id: &str, seq: u8) -> bool {
+        self.publications.get(id).is_some_and(|p| {
+            p.seq == seq
+                && now() < p.deadline
+                && p.ticket
+                    .as_ref()
+                    .is_none_or(|ticket| self.valid_until(ticket).is_some())
+        })
+    }
+    pub fn cancel_publication(&mut self, id: &str) -> Result<Value> {
+        Ok(json!(self.publications.remove(id).is_some()))
     }
     pub fn direct(&self) -> bool {
         self.bridge.as_ref().is_some_and(|b| b.direct)
@@ -298,6 +338,9 @@ impl Session {
     }
     pub fn ui(&mut self, body: Value) -> Result<Value> {
         let req: UiRequest = from(&body)?;
+        if let Some(id) = req.cancel_publication {
+            return self.cancel_publication(&id);
+        }
         if let Some(reserve) = req.reserve {
             return self.reserve(reserve);
         }

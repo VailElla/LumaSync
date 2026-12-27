@@ -420,6 +420,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         " K"
       : t("Turn the dial on this group.", "转动对应组的旋钮。");
   function stopFollowing() {
+    if (binding) link.cancelPublication(binding);
     pending = binding = lastPanel = draftOwner = null;
     input.reset(panel.ready ? panelGroup : undefined);
     const hint = document.querySelector('[data-action="handheld"] small');
@@ -742,10 +743,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             const intent = job.intents.shift();
             if (job.ticket && draftOwner === job.ticket) applyDesired([intent]);
             status(t("Sending…", "正在发送…"));
-            await link.publish(emitter.packet(intent, slot?.seq, job.test), {
-              expiresAt,
-              ticket: job.ticket,
-            });
+            await link.publish(
+              emitter.packet(intent, slot?.seq, job.test),
+              { expiresAt, publication: slot?.publication },
+              job.owner ?? job.ticket?.owner,
+              slot?.publication
+                ? () => shared.cancelPublication(slot.publication)
+                : undefined,
+            );
           };
           if (shared) await emitter.exclusive(publish);
           else await publish();
@@ -1036,6 +1041,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
   }
   function changeLamp(group, forget = false) {
+    link.cancelPublication();
     stopFollowing();
     shared?.share(false);
     // Invalidate older commands even when returning to the same lamp group.

@@ -172,6 +172,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     async close() {
       const { reader, port, device } = this;
+      this.cancelPublication();
       this.keys.clear();
       if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
@@ -278,7 +279,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ...relay,
       });
     }
-    publish(packet, guard) {
+    cancelPublication(source) {
+      const tx = this.pending;
+      if (!tx?.cancel || (source && source !== tx.source)) return;
+      tx.cancel();
+      tx.cancel = undefined;
+    }
+    publish(packet, guard, source, cancel) {
       if (!this.direct || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
       return new Promise((resolve, reject) => {
@@ -297,6 +304,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           done,
           fail: (error) => finish(reject, error),
           accept: () => finish(resolve),
+          source,
+          cancel,
         });
         const timer = setTimeout(
           () => this.event({ type: "error", text: "Advertising timed out" }),

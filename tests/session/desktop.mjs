@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -30,6 +30,8 @@ async function fixture(t) {
   const context = await browser.newContext({ locale: "en-US" });
   const errors = [],
     packets = [],
+    revoked = [],
+    dropped = [],
     polls = [];
   let paused;
   t.after(async () => {
@@ -100,6 +102,20 @@ async function fixture(t) {
   await context.route("**/broadcast", async (route) => {
     const req = route.request().postDataJSON();
     if (req.op === "publish") {
+      // Wait *before* the transmitter starts, as when another write owns
+      // the radio. Read the genuine service's reservation after the wait.
+      await barrier({ waiting: true });
+      if (req.publication) {
+        const state = JSON.parse(
+          await readFile(join(folder, "test.json"), "utf8"),
+        );
+        if (!state.publications?.[req.publication]) {
+          dropped.push(req.publication);
+          return route.fulfill({
+            json: { ok: false, error: "Delivery expired" },
+          });
+        }
+      }
       packets.push(req.packet);
       await barrier({ radio: true });
     } else assert.equal(req.op, "status");
@@ -112,6 +128,7 @@ async function fixture(t) {
     const response = await route.fetch();
     const body = await response.json();
     if (req.owner) polls.push(req);
+    if (req.cancelPublication && body.ok) revoked.push(req.cancelPublication);
     await barrier({ req, body });
     await route.fulfill({ response });
   });
@@ -134,7 +151,7 @@ async function fixture(t) {
     await page.locator("#bridge-options").waitFor({ state: "attached" });
     return { page, click, share };
   }
-  return { cli, status, open, until, packets, pause, polls };
+  return { cli, status, open, until, packets, pause, polls, revoked, dropped };
 }
 
 test("queued power-off belongs to exactly one sharing session, even with a delayed poll and immediate re-share", async (t) => {
@@ -272,3 +289,77 @@ test("a dispatched command cannot move with its window while the radio reservati
     [[2, 67, 5]],
   );
 });
+
+for (const source of ["manual", "handheld"]) {
+  test(
+    "a queued " +
+      source +
+      " write is withdrawn when its connection closes before the adapter is free",
+    async (t) => {
+      const f = await fixture(t);
+      const ui = await f.open();
+      const hold = f.pause(({ waiting }) => waiting);
+      if (source === "manual") {
+        await ui.click("adjust");
+        await ui.click("direct-off");
+        await hold.entered;
+        await ui.click("devices");
+        await ui.click("disconnect");
+      } else {
+        await ui.page.evaluate(() => {
+          let changed;
+          const notify = {
+            addEventListener: (_, cb) => {
+              changed = cb;
+            },
+            startNotifications: async () => {},
+          };
+          const device = {
+            id: "fixture",
+            name: "Handheld",
+            addEventListener: (_, cb) => {
+              window.dropHandheld = cb;
+            },
+            gatt: {
+              connect: async () => ({
+                getPrimaryService: async () => ({
+                  getCharacteristic: async () => notify,
+                }),
+              }),
+              disconnect: () => {},
+            },
+          };
+          Object.defineProperty(navigator, "bluetooth", {
+            value: { requestDevice: async () => device },
+          });
+          window.turn = () =>
+            changed({
+              target: {
+                value: new DataView(
+                  Uint8Array.from(Wire.parse("F0BE080102020A01342A023A"))
+                    .buffer,
+                ),
+              },
+            });
+        });
+        await ui.click("handheld");
+        await ui.click("panel-scan");
+        await ui.click("follow");
+        await ui.page.evaluate(() => turn());
+        await hold.entered;
+        await ui.page.evaluate(() => dropHandheld());
+      }
+      await f.until(() => f.revoked.length === 1);
+      hold.resume();
+      await f.until(() => f.dropped.length || f.packets.length);
+      assert.deepEqual(f.dropped, f.revoked);
+      assert.deepEqual(f.packets, []);
+      if (source === "manual") await ui.click("direct");
+      else await ui.click("back");
+      await ui.click("adjust");
+      await ui.click("direct-on");
+      await f.until(() => f.packets.length === 1);
+      assert.equal(f.packets[0][14], 65);
+    },
+  );
+}
