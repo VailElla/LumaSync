@@ -15,6 +15,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var writer: CBCharacteristic?
   private var receiver: CBCharacteristic?
   private var inputOnly = false
+  private var relay = false
   private var inspecting = false
   private var ready = false
   private var waitingForAck = false
@@ -41,6 +42,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     ready = false
     inspecting = false
     inputOnly = false
+    relay = false
     waitingForAck = false
   }
 
@@ -73,6 +75,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     case "scan":
       close()
       inputOnly = body["profile"] as? String == "Panel"
+      relay = body["profile"] as? String == "Direct"
       inspecting = body["profile"] as? String == "Nearby"
       if inspecting {
         central = CBCentralManager(delegate: self, queue: .main)
@@ -141,7 +144,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     switch manager.state {
     case .poweredOn:
       if selected == nil {
-        manager.scanForPeripherals(withServices: nil)
+        manager.scanForPeripherals(withServices: relay ? [serviceID].compactMap { $0 } : nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak manager] in
           guard let self, let manager, manager === self.central, manager.isScanning else { return }
           manager.stopScan()
@@ -214,6 +217,14 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         return fail("Writable characteristic unavailable")
       }
       writer = tx
+      if relay {
+        // Request link encryption before the first user action. The relay
+        // treats this single zero as a handshake and sends no advertisement.
+        guard tx.properties.contains(.write) else { return fail("Relay unavailable") }
+        waitingForAck = true
+        peripheral.writeValue(Data([0]), for: tx, type: .withResponse)
+        return
+      }
     }
     guard let notifyID else { return connected() }
     guard let rx = chars.first(where: { $0.uuid == notifyID }),
@@ -240,7 +251,11 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
     guard peripheral === selected, characteristic === writer else { return }
     waitingForAck = false
-    if error != nil { fail("GATT write failed") }
+    if error != nil { return fail("GATT write failed") }
+    if relay {
+      if ready { emit(["type": "published"]) }
+      else { connected() }
+    }
   }
 }
 

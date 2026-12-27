@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Serialize CLI and UI transactions across processes. Lock a stable sibling,
 //! then replace only the state file so a terminated writer cannot truncate it.
-use lumasync::{domain::*, from, value, wire::*, Result};
+use lumasync::{direct::Command, domain::*, from, value, wire::*, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -50,6 +50,8 @@ struct Bridge {
     scope: Scope,
     #[serde(default)]
     detected: bool,
+    #[serde(default)]
+    direct: bool,
     updated: u64,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,13 +60,19 @@ struct Delivery {
     id: String,
     created: u64,
     frame: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intent: Option<Command>,
     status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     response: Option<String>,
 }
 impl Delivery {
     fn report(&self) -> Value {
-        json!({"id":self.id,"status":self.status,"tx":self.frame,"response":self.response})
+        if let Some(intent) = self.intent {
+            json!({"id":self.id,"status":self.status,"intent":intent})
+        } else {
+            json!({"id":self.id,"status":self.status,"tx":self.frame,"response":self.response})
+        }
     }
     fn active(&self) -> bool {
         matches!(self.status.as_str(), "queued" | "dispatched" | "written")
@@ -93,6 +101,7 @@ struct UiRequest {
     owner: Option<String>,
     scope: Option<Scope>,
     detected: bool,
+    direct: bool,
     receipt: Option<Receipt>,
     release: bool,
 }
@@ -117,8 +126,11 @@ impl Session {
             }
         }
     }
+    pub fn direct(&self) -> bool {
+        self.bridge.as_ref().is_some_and(|b| b.direct)
+    }
     pub fn bridge_status(&self) -> Value {
-        json!({"ready":self.bridge.is_some(),"scope":self.bridge.as_ref().map(|b|b.scope),"last":self.delivery.as_ref().map(Delivery::report)})
+        json!({"ready":self.bridge.is_some(),"direct":self.direct(),"scope":self.bridge.as_ref().filter(|b| !b.direct).map(|b|b.scope),"last":self.delivery.as_ref().map(Delivery::report)})
     }
     pub fn connected_scope(&self) -> Option<Scope> {
         self.bridge.as_ref().map(|b| b.scope)
@@ -132,10 +144,19 @@ impl Session {
     }
     pub fn queue(&mut self, scope: Scope, frame: &[u8]) -> Result<Value> {
         scope.host(frame)?;
+        self.enqueue(scope, frame, None)
+    }
+    pub fn queue_direct(&mut self, intent: Command) -> Result<Value> {
+        self.enqueue(Scope::Include, &[], Some(intent))
+    }
+    fn enqueue(&mut self, scope: Scope, frame: &[u8], intent: Option<Command>) -> Result<Value> {
         let b = self
             .bridge
             .as_ref()
             .ok_or("No active shared bridge. Allow desktop control in Devices first.")?;
+        if b.direct != intent.is_some() {
+            return Err("Command does not match the shared output".into());
+        }
         if b.scope != scope {
             return Err("CRC scope differs from connected bridge".into());
         }
@@ -147,6 +168,7 @@ impl Session {
             id: token(),
             created: now(),
             frame: hex(frame),
+            intent,
             status: "queued".into(),
             response: None,
         };
@@ -171,11 +193,24 @@ impl Session {
             self.expire();
             return Ok(None);
         }
-        let scope = req.scope.ok_or("Missing CRC scope")?;
+        let scope = if req.direct {
+            Scope::Include
+        } else {
+            req.scope.ok_or("Missing CRC scope")?
+        };
+        if self
+            .bridge
+            .as_ref()
+            .is_some_and(|b| b.direct != req.direct || b.scope != scope)
+        {
+            self.bridge = None;
+            self.expire();
+        }
         self.bridge = Some(Bridge {
             owner: owner.clone(),
             scope,
             detected: req.detected,
+            direct: req.direct,
             updated: now(),
         });
         if let Some(d) = &mut self.delivery {
@@ -185,8 +220,10 @@ impl Session {
             if let Some(r) = &req.receipt {
                 if r.id == d.id && matches!(d.status.as_str(), "dispatched" | "written") {
                     match r.status.as_str() {
-                        "written" | "failed" => d.status = r.status.clone(),
-                        "acknowledged" => {
+                        "failed" => d.status = r.status.clone(),
+                        "advertised" if d.intent.is_some() => d.status = r.status.clone(),
+                        "written" if d.intent.is_none() => d.status = r.status.clone(),
+                        "acknowledged" if d.intent.is_none() => {
                             let bytes = parse(r.response.as_deref().ok_or("Missing reply")?)?;
                             let p = scope.decode(&bytes)?;
                             let sent = parse(&d.frame)?;

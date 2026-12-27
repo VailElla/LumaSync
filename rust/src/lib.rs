@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+pub mod direct;
 pub mod domain;
 pub mod wire;
 pub type Result<T> = std::result::Result<T, String>;
@@ -71,6 +72,10 @@ pub fn evaluate(r: &Value) -> Result<Value> {
             &data()?,
         )?),
         "panel" => panel_event(&data()?),
+        "advertisement" => value(
+            from::<direct::Output>(&r["output"])?.packet(from(&r["seq"])?, from(&r["intent"])?)?,
+        ),
+        "panelChanges" => value(from::<direct::Panel>(&r["panel"])?.commands()),
         "encode" => value(scope()?.encode(from(&r["cmd"])?, &data()?)?),
         "decode" => Ok(scope()?.decode(&data()?)?.web()),
         "light" => value(scope()?.encode(177, &light()?.b1())?),

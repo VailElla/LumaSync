@@ -4,7 +4,7 @@ use lumasync::{domain::*, from, value, wire::*, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-pub const HELP: &str = r#"LumaSync 0.1.2  --json  --state FILE  --scope include|exclude
+pub const HELP: &str = r#"LumaSync 0.1.3  --json  --state FILE  --scope include|exclude
 version | status | devices | gui | serve
 settings [low=on overdrive=off ttl=standard modeling=on continuous=on third=off standardOnly=off active=6 radioID=1 channel=1]
 group A [enabled=on mode=M manual=40 fec=-4 lamp=on]
@@ -16,11 +16,13 @@ preset save NAME | delete NAME | confirm TOKEN | load NAME | list | cancel
 frame encode CMD [PAYLOAD_HEX] | decode HEX | loop HEX | send HEX
 profile A|B|C|D|E|Legacy BODY_HEX
 panel decode EVENT_HEX
+direct status | direct ID_HEX GROUP SEQ pair|on|off|dim PERCENT|cct KELVIN|follow PANEL_GROUP EVENT_HEX [--send]
+--live direct on|off|dim PERCENT|cct KELVIN
 mock devices | status | query | reset confirm
 bridge status | query
 serial PORT FRAME_HEX --scope include|exclude --send
 Use --live for a bridge shared by the UI. CRC scope follows the selected connection.
-Simulated by default. Bridge units are raw. Read docs/CLI.md for safety limits."#;
+Direct packets are encoded offline unless --send is set (Windows). Other light commands use a test device unless shared with --live."#;
 
 fn flag(v: &str) -> Result<bool> {
     match v {
@@ -213,7 +215,12 @@ impl Session {
             ["devices"] => {
                 let mut entries = Vec::new();
                 if self.bridge_status()["ready"] == true {
-                    entries.push(json!({"id":"live","protocol":"SerialBridgeV1"}))
+                    let protocol = if self.direct() {
+                        "ProfileE"
+                    } else {
+                        "SerialBridgeV1"
+                    };
+                    entries.push(json!({"id":"live","protocol":protocol}))
                 }
                 Ok(json!(entries))
             }

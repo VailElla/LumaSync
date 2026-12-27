@@ -75,7 +75,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       .join("")}</select></label>`;
   const displayValue = (id, value) => {
     if (id.endsWith("-hue")) return value + "°";
-    if (link.detected && link.output) {
+    if (
+      (link.detected && link.output) ||
+      (link.direct && id.startsWith("l-"))
+    ) {
       if (id.endsWith("-dim")) return value + "%";
       if (id.endsWith("-cct")) return value * 100 + " K";
     }
@@ -175,6 +178,25 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         "Allow Bluetooth in Settings and turn it on.",
         "请开启蓝牙并在系统设置中允许访问。",
       );
+    if (
+      /bluetooth le unsupported|advertising (unsupported|unavailable)/i.test(
+        message,
+      )
+    )
+      return t(
+        "This device lacks the Bluetooth features needed here. Try another device.",
+        "此设备不支持所需的蓝牙功能，请换一台设备。",
+      );
+    if (/transmitter storage/i.test(message))
+      return t(
+        "Allow local storage to keep the light paired.",
+        "请允许使用本机存储，以保存配对信息。",
+      );
+    if (/advertis|relay/i.test(message))
+      return t(
+        "Cannot send via Bluetooth. Check the adapter and try again.",
+        "蓝牙暂时无法发射，请检查蓝牙适配器后重试。",
+      );
     if (/choose a separate device/i.test(message))
       return t(
         "Choose a different device for the handheld and the light.",
@@ -259,8 +281,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : "";
       return;
     }
-    button.textContent =
-      link.profile === "E"
+    button.textContent = link.direct
+      ? Lighting.viaRelay
+        ? t("Relay ready", "中继已连接")
+        : t("Radio ready", "蓝牙就绪")
+      : link.profile === "E"
         ? t("Broadcast only", "仅广播")
         : link.ready
           ? bridgeName()
@@ -269,11 +294,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             : link.scanning
               ? t("Searching", "正在查找")
               : t("Disconnected", "未连接");
-    button.className = link.status
-      ? "confirmed"
-      : link.ready || link.scanning || link.connecting
-        ? "waiting"
-        : "";
+    button.className =
+      link.status || link.direct
+        ? "confirmed"
+        : link.ready || link.scanning || link.connecting
+          ? "waiting"
+          : "";
   }
   function onEvent(e) {
     if (e.type === "found") {
@@ -312,6 +338,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (page !== "devices") toast(issue);
     }
     if (e.type === "ready") {
+      pairing = "";
       preferGroupA =
         link.detected &&
         ["mask", "gid", "mode"].every(
@@ -398,7 +425,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       for (const value of input.push(event.bytes)) {
         lastPanel = value;
         if ($("panel-value")) $("panel-value").textContent = panelValue();
-        if (binding) {
+        if (binding && link.direct) {
+          directPanel(value);
+        } else if (binding) {
           pending = draftOwner = value;
           forward();
         }
@@ -499,8 +528,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       (panelIssue ? warning(panelIssue) : "") +
       card(
         title(t("1 · Choose the light", "1 · 选择要控制的灯")) +
-          (link.output
-            ? note(esc(deviceName()) + " · " + bridgeName())
+          (canFollow()
+            ? note(
+                link.direct
+                  ? lampName()
+                  : esc(deviceName()) + " · " + bridgeName(),
+              )
             : note(
                 t(
                   "Select the light to follow the dial.",
@@ -549,7 +582,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 groupLabels,
               ) +
               `<p class="note" id="panel-value" role="status">${panelValue()}</p>` +
-              (link.output
+              (canFollow()
                 ? note(
                     t(
                       "Sync power, brightness and temperature.",
@@ -597,7 +630,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       await panel.close();
     } else if (id === "follow") {
       if (binding) stopFollowing();
-      else if (panel.ready && link.output) {
+      else if (panel.ready && canFollow()) {
         const { mask, gid, mode } = displayedLight();
         input.discardPartial();
         lastPanel = pending = null;
@@ -618,8 +651,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         source.scanning
           ? t("Searching\u2026", "正在搜索…")
           : t(
-              "No devices found. Move closer and retry.",
-              "未找到设备，请靠近灯具再试。",
+              source.profile === "Direct"
+                ? "No computer found. Check the relay on Windows."
+                : "No devices found. Move closer and retry.",
+              source.profile === "Direct"
+                ? "未找到电脑，请检查电脑上的蓝牙中继。"
+                : "未找到设备，请靠近灯具再试。",
             ),
       );
     return devices
@@ -635,7 +672,426 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       )
       .join("");
   }
+  const emitter = new Lighting.Transmitter();
+  const directAvailable = () => link.direct && emitter.known;
+  const canFollow = () => link.output || directAvailable();
+  const lampName = () => t("Lamp group ", "灯组 ") + emitter.group;
+  let pairing = "",
+    relayEnabled,
+    testLevel = 5,
+    radioBusy = false;
+  const jobs = [];
+  let transmitting = false;
+
+  // Retain just the changed fields. A dial event never imports the other
+  // values from the handheld's snapshot into the light editor.
+  function applyDesired(intents) {
+    draftOwner = null;
+    const l = { ...displayedLight() };
+    for (const i of intents) {
+      if (i.command === "dim") l.dim = i.value;
+      if (i.command === "temperature")
+        l.cct = Luma.clamp(Math.round(i.value / 100), 27, 65);
+      if (i.command === "on" || i.command === "off") l.on = i.command === "on";
+    }
+    state.light = l;
+    save();
+    if (page === "lights") {
+      for (const key of ["dim", "cct"]) {
+        const el = $("l-" + key);
+        if (!el || el.matches(":active")) continue;
+        el.value = l[key];
+        $("out-" + el.id).textContent = displayValue(el.id, l[key]);
+      }
+    }
+  }
+  function currentJob(job) {
+    return (
+      link.direct &&
+      link.codec === job.codec &&
+      job.group === emitter.group &&
+      (!job.owner || binding === job.owner) &&
+      (!job.cli || shared?.sharing)
+    );
+  }
+  async function drain() {
+    if (transmitting) return;
+    transmitting = true;
+    while (jobs.length) {
+      const job = jobs[0];
+      try {
+        while (job.intents.length) {
+          if (!currentJob(job)) throw Error("Connection changed");
+          const intent = job.intents.shift();
+          status(t("Sending…", "正在发送…"));
+          await link.publish(emitter.packet(intent));
+        }
+        if (!currentJob(job)) throw Error("Connection changed");
+        status(
+          Lighting.viaRelay
+            ? t("Sent by the computer.", "已通过电脑发出。")
+            : t("Signal sent.", "已发出信号。"),
+        );
+        job.resolve();
+      } catch (error) {
+        if (currentJob(job)) status(explain(error));
+        job.reject(error);
+      }
+      jobs.shift();
+    }
+    transmitting = false;
+  }
+  function transmit(intents, { owner, test, cli } = {}) {
+    if (!link.direct || (!test && !emitter.known))
+      return Promise.reject(Error("Disconnected"));
+    if (!intents.length) return Promise.resolve();
+    if (!test) applyDesired(intents);
+    // Only merge adjacent operations from this binding. Manual edits and
+    // CLI requests keep their position and their own completion receipt.
+    const tail = jobs.at(-1);
+    if (owner && tail?.owner === owner) {
+      for (const next of intents) {
+        tail.intents =
+          next.command === "off"
+            ? []
+            : tail.intents.filter((i) => i.command !== next.command);
+        tail.intents.push(next);
+      }
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      jobs.push({
+        codec: link.codec,
+        group: emitter.group,
+        intents,
+        owner,
+        cli,
+        resolve,
+        reject,
+      });
+      drain();
+    });
+  }
+  function directPanel(value) {
+    const owner = binding;
+    const intents = Luma.rust("panelChanges", { panel: value });
+    transmit(intents, { owner }).catch((error) => {
+      if (binding !== owner) return;
+      stopFollowing();
+      panelIssue = explain(error);
+      toast(panelIssue);
+      render();
+    });
+  }
+  function welcomeActions() {
+    const search = t("Find nearby devices", "查找附近设备");
+    if (!Lighting.supportsDirect)
+      return {
+        heading: t("Find your light", "查找身边的灯"),
+        tip: t(
+          "Turn on the light and Bluetooth, then bring the light close.",
+          "打开灯具和蓝牙，将灯具靠近本机。",
+        ),
+        action: btn("discover", icon("radio") + search, "primary wide"),
+        alternate: "",
+      };
+    const pair = Lighting.viaRelay
+      ? t("Pair via computer", "通过电脑配对")
+      : t("Pair at power-on", "开灯配对");
+    return {
+      heading: emitter.known ? lampName() : t("Add a light", "添加灯具"),
+      tip: Lighting.viaRelay
+        ? t(
+            "For lights that pair at power-on, use a nearby Windows computer.",
+            "开灯时配对的灯具需要通过附近的 Windows 电脑控制。",
+          )
+        : emitter.known
+          ? t(
+              "Adjust the light or link a handheld.",
+              "调节灯光，或连接手持主控。",
+            )
+          : t(
+              "For lights that pair with a remote at power-on, start here.",
+              "如果灯具要在开灯时配对遥控器，请从这里开始。",
+            ),
+      action: btn(
+        "direct",
+        icon("devices") +
+          (emitter.known ? t("Open lamp group", "打开灯组") : pair),
+        "primary wide",
+      ),
+      alternate: option(
+        "discover",
+        "radio",
+        search,
+        t("Connect a Bluetooth controller", "连接可搜索的蓝牙设备"),
+      ),
+    };
+  }
+  function nextTestLevel() {
+    return pairing === "tested" && testLevel === 5 ? 10 : 5;
+  }
+  function directScreen() {
+    if (!link.direct) {
+      return card(
+        row(
+          title(
+            Lighting.viaRelay
+              ? t("Find your computer", "查找电脑")
+              : t("Preparing Bluetooth", "正在准备蓝牙"),
+          ) + btn("disconnect", t("Cancel", "取消")),
+        ) +
+          (Lighting.viaRelay
+            ? note(
+                t(
+                  "On the Windows computer, open LumaSync → Settings → Start relay. Select it below and accept the Bluetooth pairing request.",
+                  "在 Windows 电脑的 LumaSync 设置里开启蓝牙中继。在下方选择电脑，按系统提示配对。",
+                ),
+              ) +
+              (link.connecting
+                ? note(t("Connecting…", "正在连接…"))
+                : '<div id="nearby" aria-live="polite">' +
+                  nearby() +
+                  "</div>" +
+                  (link.scanning
+                    ? ""
+                    : btn(
+                        "direct-retry",
+                        t("Search again", "重新查找"),
+                        "primary",
+                      )))
+            : ""),
+      );
+    }
+    const disabled = radioBusy ? "disabled" : "";
+    const known = emitter.known;
+    const nextLevel = nextTestLevel();
+    return (
+      card(
+        row(title(lampName()) + btn("disconnect", t("Close", "退出"))) +
+          (Lighting.viaRelay
+            ? note(t("Via ", "通过电脑发送 · ") + esc(link.name || "Windows"))
+            : "") +
+          (known
+            ? btn("adjust", t("Adjust light", "去调光"), "primary wide")
+            : note(
+                t(
+                  "Power only this light. Switch it off and back on, then tap Pair right away.",
+                  "只给这盏灯通电。关灯再开灯，随即点「配对」。",
+                ),
+              ) +
+              (pairing
+                ? row(
+                    btn(
+                      "direct-pair",
+                      t("Pair again", "重新配对"),
+                      "",
+                      disabled,
+                    ) +
+                      btn(
+                        "direct-test",
+                        t("Try ", "试调到 ") + nextLevel + "%",
+                        pairing === "sent" ? "primary" : "",
+                        disabled,
+                      ),
+                  )
+                : btn(
+                    "direct-pair",
+                    t("Pair", "配对"),
+                    "primary wide",
+                    disabled,
+                  )) +
+              (pairing === "tested"
+                ? note(
+                    t(
+                      "Did the brightness change? Try another level if needed.",
+                      "亮度变了吗？看不出来可以换个亮度试试。",
+                    ),
+                  ) +
+                  btn(
+                    "direct-save",
+                    t("Yes, save this light", "有变化，保存这盏灯"),
+                    "primary wide",
+                    disabled,
+                  )
+                : "")) +
+          feedback() +
+          details(
+            t("Lamp group", "灯具分组"),
+            note(
+              t(
+                "Lights paired to the same group change together.",
+                "同一组的灯会一起变化。",
+              ),
+            ) +
+              num("lamp-group", t("Group number", "组号"), emitter.group) +
+              (known
+                ? btn("direct-forget", t("Forget this group", "移除这一组"))
+                : ""),
+            "lamp-options",
+          ),
+      ) +
+      (known
+        ? card(panelOption()) +
+          (shared
+            ? card(
+                details(
+                  t("Desktop controls", "桌面控制"),
+                  toggle(
+                    "share",
+                    t("Allow local command line control", "允许本机命令行控制"),
+                    shared.sharing,
+                  ),
+                  "bridge-options",
+                ),
+              )
+            : "")
+        : "")
+    );
+  }
+  function directLights() {
+    if (!emitter.known)
+      return card(
+        title(t("Pair the light first", "请先配对灯具")) +
+          btn("devices", t("Go to pairing", "去配对"), "primary"),
+      );
+    const l = displayedLight();
+    return (
+      card(
+        row(title(lampName()) + btn("devices", t("Change", "切换灯组"))) +
+          fields(
+            btn("direct-on", icon("circle") + t("Switch on", "开灯")) +
+              btn("direct-off", t("Switch off", "关灯")),
+          ) +
+          slider(
+            "l-dim",
+            t("Brightness", "亮度"),
+            l.dim,
+            0,
+            100,
+            "0%",
+            "100%",
+          ) +
+          slider(
+            "l-cct",
+            t("Temperature", "色温"),
+            l.cct,
+            27,
+            65,
+            t("Warm · 2700 K", "暖光 · 2700 K"),
+            t("Cool · 6500 K", "冷光 · 6500 K"),
+          ) +
+          feedback() +
+          btn(
+            "direct-apply",
+            t("Send brightness & temperature", "发送亮度和色温"),
+            "primary wide",
+          ),
+      ) +
+      card(panelOption()) +
+      btn("scenes", t("Save as a scene", "保存为场景"))
+    );
+  }
+  async function openDirect() {
+    issue = pairing = receipt = "";
+    setup = panelView = false;
+    try {
+      if (link.kind !== "idle") await link.close();
+      const opening = link.openTransmitter();
+      navigate("devices");
+      await opening;
+    } catch (error) {
+      issue = explain(error);
+      render();
+    }
+  }
+  function changeLamp(group, forget = false) {
+    stopFollowing();
+    shared?.share(false);
+    // Invalidate older commands even when returning to the same lamp group.
+    link.codec = {};
+    emitter.group = group;
+    if (forget) emitter.groups.delete(group);
+    emitter.save();
+    pairing = receipt = "";
+    render();
+  }
+  async function directAction(id) {
+    if (id === "direct" || id === "direct-retry") return openDirect();
+    if (id === "direct-relay") {
+      const info = await Lighting.radio(relayEnabled ? "stop" : "start");
+      relayEnabled = info.relay;
+      return render();
+    }
+    if (!link.direct || radioBusy) return;
+    if (id === "direct-forget")
+      return ask(
+        t("Remove this group from this device?", "从本机移除这个灯组？"),
+        () => changeLamp(emitter.group, true),
+      );
+    if (id === "direct-save" && pairing === "tested") {
+      emitter.groups.add(emitter.group);
+      emitter.save();
+      applyDesired([{ command: "dim", value: testLevel }]);
+      return action("adjust");
+    }
+    if (id === "direct-pair" || id === "direct-test") {
+      const pair = id === "direct-pair";
+      testLevel = pair ? 5 : nextTestLevel();
+      const current = link.codec;
+      radioBusy = true;
+      pairing = pair ? "" : "sent";
+      render();
+      try {
+        await transmit(
+          [pair ? { command: "pair" } : { command: "dim", value: testLevel }],
+          { test: true },
+        );
+        pairing = pair ? "sent" : "tested";
+        status(
+          pair
+            ? t("Pairing signal sent.", "已发出配对信号。")
+            : t(
+                "Sent " + testLevel + "% brightness.",
+                "已发出 " + testLevel + "% 亮度指令。",
+              ),
+        );
+      } finally {
+        radioBusy = false;
+        if (link.codec === current) render();
+      }
+      return;
+    }
+    if (id === "direct-on" || id === "direct-off")
+      return transmit([{ command: id.slice(7) }]);
+    if (id === "direct-apply")
+      return transmit([
+        { command: "temperature", value: read("l-cct") * 100 },
+        { command: "dim", value: read("l-dim") },
+      ]);
+  }
+  function relaySettings() {
+    if (!Lighting.windows) return "";
+    return card(
+      title(t("Bluetooth relay", "蓝牙中继")) +
+        note(
+          t(
+            "Let a nearby Apple device send light commands through this computer. Accept pairing on both devices.",
+            "让附近的苹果设备通过这台电脑调灯。首次连接时，在两端确认蓝牙配对。",
+          ),
+        ) +
+        btn(
+          "direct-relay",
+          relayEnabled
+            ? t("Stop relay", "关闭蓝牙中继")
+            : t("Start relay", "开启蓝牙中继"),
+          relayEnabled ? "" : "primary",
+        ),
+    );
+  }
+
   function welcome() {
+    const home = welcomeActions();
     const result = inspection
       ? card(
           title(esc(inspection.name || t("Device checked", "已检查设备"))) +
@@ -655,13 +1111,19 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         )
       : `<section class="hero">
       <div class="fixture" aria-hidden="true"><div class="beam"></div><div class="lamp"></div></div>
-      <div class="intro"><h2>${t("Find your light", "查找身边的灯")}</h2>
-      ${note(t("Turn on the light and Bluetooth, then bring the light close.", "打开灯具和蓝牙，将灯具靠近本机。"))}
-      ${btn("discover", icon("radio") + t("Find nearby devices", "查找附近设备"), "primary wide")}</div></section>`;
+      <div class="intro"><h2>${home.heading}</h2>
+      ${note(home.tip)}
+      ${home.action}</div></section>`;
     return (
       (issue ? warning(issue) : "") +
       result +
       '<div class="grid home-actions">' +
+      (inspection
+        ? Lighting.supportsDirect
+          ? home.action
+          : ""
+        : home.alternate) +
+      panelOption() +
       option(
         "setup",
         "plug",
@@ -670,14 +1132,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           ? t("Bluetooth or USB", "蓝牙或有线连接")
           : t("Search or import settings", "自动查找或导入连接文件"),
       ) +
-      panelOption() +
       "</div>" +
       details(
         t("Can't find your device?", "找不到设备？"),
         note(
           t(
-            "Enable Bluetooth access in Settings, put the light in pairing mode and disconnect other control apps. A broadcast-only light may not appear here.",
-            "在系统设置中允许蓝牙访问，让灯具进入配对模式，并断开其他控灯应用。仅接收广播的灯具可能不会出现。",
+            "Allow Bluetooth in Settings and disconnect other lighting apps. If your light pairs at power-on, use the pairing button above.",
+            "请允许蓝牙访问，并断开其他控灯应用。需要开灯配对的灯具不会出现在搜索结果里。",
           ),
         ),
       )
@@ -878,6 +1339,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   function devices() {
     if (panelView) return panelScreen();
     if (link.kind === "idle") return setup ? configuration() : welcome();
+    if (link.profile === "Direct") return directScreen();
     if (!link.ready)
       return card(
         row(
@@ -1108,6 +1570,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   // merely replies to a status request. Save the values the user actually saw.
   function displayedLight() {
     const l = state.light;
+    if (link.direct)
+      return {
+        ...l,
+        dim: Math.min(100, l.dim),
+        cct: l.cct === 0 ? 46 : Luma.clamp(l.cct, 27, 65),
+      };
     if (!link.detected || !link.output) return l;
     return {
       ...l,
@@ -1140,6 +1608,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     );
   }
   function lights() {
+    if (link.direct) return directLights();
     if (!state.settings.continuous) return enableCard();
     const l = state.light;
     if (link.detected && link.output)
@@ -1419,10 +1888,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             s.continuous,
           ),
       ) +
+      relaySettings() +
       card(
         title(t("About & legal", "关于与法律")) +
           note(
-            "LumaSync 0.1.2 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
+            "LumaSync 0.1.3 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
           ) +
           note(
             t(
@@ -1494,6 +1964,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   function navigate(id) {
     page = id;
+    if (id === "settings" && Lighting.windows) {
+      Lighting.radio("status")
+        .then(({ relay }) => {
+          relayEnabled = relay;
+          const button = document.querySelector('[data-action="direct-relay"]');
+          if (button)
+            button.textContent = relay
+              ? t("Stop relay", "关闭蓝牙中继")
+              : t("Start relay", "开启蓝牙中继");
+        })
+        .catch(() => {});
+    }
     presets.cancel();
     render();
     document.querySelector("main").scrollTop = 0;
@@ -1574,6 +2056,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   document.addEventListener("change", async ({ target: el }) => {
     const [prefix, key] = el.id.split("-");
     try {
+      if (el.id === "lamp-group") {
+        const group = read(el.id);
+        if (emitter.group !== group) changeLamp(group);
+        return;
+      }
       if (el.id === "panel-group") {
         panelGroup = Number(el.value);
         stopFollowing();
@@ -1609,6 +2096,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         render();
       } else if (prefix === "l") {
         editLight(key, read(el.id));
+        if (directAvailable() && ["dim", "cct"].includes(key)) {
+          await transmit([
+            key === "dim"
+              ? { command: "dim", value: read(el.id) }
+              : { command: "temperature", value: read(el.id) * 100 },
+          ]);
+        }
       } else if (prefix === "st" || el.id === "fade" || el.id === "wait") {
         if (el.validity.valid) draft = stageStep();
       } else if (el.id === "profile" || el.id === "kind") {
@@ -1729,6 +2223,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   async function action(id) {
     const [op, k] = id.split("-"),
       c = link.codec;
+    if (op === "direct") return directAction(id);
     if (id === "handheld" || op === "panel" || op === "pick" || id === "follow")
       return panelAction(id, k);
     if (Object.hasOwn(tabs(), id)) {
@@ -1747,7 +2242,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (["discover", "automatic", "connect"].includes(id))
       return startConnection();
     if (id === "disconnect" || id === "again") {
-      const retry = link.profile !== "Nearby" && !link.ready;
+      const retry = !["Direct", "Nearby"].includes(link.profile) && !link.ready;
       stopFollowing();
       shared?.share(false);
       await link.close();
@@ -1958,6 +2453,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         );
       },
       link,
+      (intent) => transmit([intent], { cli: true }),
     );
     shared.sync().then(() => {
       if (!$("title").textContent) render();

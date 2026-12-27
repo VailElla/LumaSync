@@ -8,6 +8,8 @@ This design supersedes the [initial SwiftUI-only plan](SWIFTUI-APP-STRUCTURE.md)
 | --- | --- |
 | `rust/src/domain.rs` | D1 selection, D2 bounds, signed APEX-8 arithmetic, TCM mapping, settings, scenes and steps |
 | `rust/src/wire.rs` | SerialBridgeV1, telemetry, panel events, profile envelopes and development fixtures |
+| `rust/src/direct.rs` | Lamp addressing, white-light commands and changed fields from the handheld |
+| `rust/src/publisher.rs` | Native Windows advertising and optional encrypted Bluetooth relay |
 | `rust/src/lib.rs` | Synchronous JSON calls on a reusable WebAssembly buffer after asynchronous startup |
 | `rust/src/session.rs` | Desktop file lock, atomic replacement, per-field conflict handling and bridge delivery receipts |
 | `App/web/` | English and Chinese offline views, two-step confirmations, connection guidance, separate light and panel adapters |
@@ -20,6 +22,28 @@ Desktop interfaces and [CLI](../CLI.md) read and edit one studio. Each transacti
 Mobile clients keep settings, groups and scenes in private WebView storage. Mesh keys, addresses and connection details are excluded from snapshots. File import uses the system picker and a JSON object with `netKey` and `appKey` as two 32-character hexadecimal strings. Only import material you are authorized to use. Key bytes stay in session memory and are cleared when the user disconnects, changes profile, leaves the page or chooses Clear keys.
 
 ## Transport coverage
+
+### White-light output without a controller
+
+Windows and Android expose **Pair at power-on** for the [documented manufacturer format](../specs/BLE-TRANSPORT-SPEC.md#white-light-packets). The sender creates a three-byte ID unrelated to any Bluetooth address. Only that local app or browser profile keeps the ID, sequence and confirmed lamp groups, outside the CLI state file and scenes. The app saves a group only after a user observes a brightness change. Beginning or resuming a session never turns on a lamp. A desktop window can opt in to sharing the selected group with `--live direct` commands.
+
+The native [Windows publisher](https://learn.microsoft.com/en-us/uwp/api/windows.devices.bluetooth.advertisement.bluetoothleadvertisementpublisher) and [Android advertiser](https://developer.android.com/reference/android/bluetooth/le/BluetoothLeAdvertiser) receive a company ID and 16 manufacturer bytes separately. A normal transmission lasts about 350 ms after advertising starts. Pairing lasts about 1.2 s. These are repeat windows chosen by the app, not guarantees of delivery. The Windows browser submits complete AD elements to `POST /broadcast` using the same loopback-only origin checks as the studio API. The OS handles the radio, independent of Web Bluetooth. The handheld connection in a browser still needs Web Bluetooth.
+
+[CoreBluetooth advertising](https://developer.apple.com/documentation/corebluetooth/cbperipheralmanager/startadvertising%28_%3A%29) does not expose arbitrary manufacturer data. The native iOS and macOS clients therefore use **Pair via computer** for this format. On a nearby Windows computer, **Settings → Start relay** opts in until the user stops it or exits the application process. Only a Bluetooth LE peripheral-capable adapter can host it. The relay never opens a network port.
+
+| Relay field | Contract |
+| --- | --- |
+| GATT service | `a0788c80-c6fd-4c57-8d63-482fa2f3b913` |
+| Write characteristic | `a0788c81-c6fd-4c57-8d63-482fa2f3b913`, encrypted, with response |
+| Initial request | Single byte `00` to establish write access without transmitting a lamp command |
+| Lamp request | Exactly one 20-byte white-light AD element, offset zero |
+| Result | ATT success after the publisher completes. Invalid length or offset returns `0D`, unsupported payload `80` and publication failure `81`. |
+
+The Apple client filters discovery by relay service and waits for the handshake response. The Windows relay accepts the documented pairing, power, ordinary brightness and white temperature operations. It serializes publications with the local app. A successful write confirms the Windows publication, never an optical change. The separate short-UUID observation is not used for transmission.
+
+The app updates only the fields changed on the handheld. It coalesces consecutive pending dial values by command, discards unsent dial settings on a power-off event and keeps manual and CLI requests ordered. Stopping the binding, changing groups or disconnecting invalidates queued updates. The CLI reports `advertised` separately from conventional controller replies. See [desktop usage](../CLI.md#pairing-and-direct-white-light).
+
+### Discoverable controllers
 
 **Devices → Find nearby devices** starts a Bluetooth search. When a device provides the documented `FEC0` service with a writable `FEC7` and notifying `FEC8`, **Read status** sends `F0 B6 01 00 D8`. A valid `B9` reply enables the white-light editor. The observed output uses group A, mask 64 and mode 1 by default. Brightness is expressed in percent and temperature in units of 100 K. A controller acknowledgement confirms receipt only. Selecting an unsupported service shows the discovery result without sending a guessed command.
 
@@ -35,14 +59,14 @@ Windows uses a compatible browser's Web Bluetooth and Web Serial APIs. macOS use
 
 The output accepts one outstanding command at a time. While waiting for a reply, the most recent dial value replaces earlier queued dial values. Editing a slider keeps the local draft intact even if an older reply arrives. Choosing **Apply to light** replaces any queued dial value with the manual setting. A dial turn after that click follows the manual write. Disconnecting discards waiting commands.
 
-The other transport profiles are under **Advanced · protocol tools** for manual interoperability work. They do not appear as discovered or verified lamps.
+Manual packet construction for other profiles is under **Advanced · protocol tools** for manual interoperability work. They do not appear as discovered or verified lamps.
 
-| Profile | Available in 0.1.2 | Verification boundary |
+| Profile | Available in 0.1.3 | Verification boundary |
 | --- | --- | --- |
 | A / D | Mesh Proxy GATT, manual and file key import, complete externally authenticated PDUs | No automatic vendor application packet construction, IV sync or Mesh key use until layouts are verified |
 | B | FEE9 GATT and little-endian XMODEM over a supplied body | Enter the complete characteristic UUID |
 | C | A002 GATT, 55 AA and MODBUS framing, separate five-byte body plus legacy XOR | Select the correct write characteristic or enter both legacy UUIDs |
-| E | Android manufacturer advertisement with explicit fields and observation of mobile UUID lists | Mobile UUID encoding is read-only. No inferred slider mapping |
+| E | Guided pairing, power, brightness, white temperature and handheld input on Windows/Android, Apple via an optional Windows relay | No lamp acknowledgements. Mobile UUID lists are observation-only |
 
 [Issue #2](https://github.com/VailElla/LumaSync/issues/2) tracks missing independent captures, range semantics, bridge mappings and vendor envelopes. The development fixtures test framing and interface behavior. Direct lamp changes and end-to-end handheld forwarding still require physical verification.
 

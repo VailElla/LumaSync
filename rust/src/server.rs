@@ -74,7 +74,7 @@ fn serve_request(mut req: Request, path: &Path) {
     let (mime, body) = if header(&req, "Host") != Some(ADDRESS) {
         status = 403;
         ("text/plain", "Forbidden".to_string())
-    } else if req.method() == &Method::Post && req.url() == "/session" {
+    } else if req.method() == &Method::Post && matches!(req.url(), "/session" | "/broadcast") {
         if header(&req, "Origin") != Some(ORIGIN)
             || header(&req, "X-LumaSync") != Some("1")
             || !matches!(req.body_length(), Some(1..=1_048_576))
@@ -82,6 +82,7 @@ fn serve_request(mut req: Request, path: &Path) {
             status = 403;
             ("text/plain", "Forbidden".into())
         } else {
+            let broadcast = req.url() == "/broadcast";
             let mut buf = vec![];
             let result = req
                 .as_reader()
@@ -89,7 +90,13 @@ fn serve_request(mut req: Request, path: &Path) {
                 .read_to_end(&mut buf)
                 .map_err(|e| e.to_string())
                 .and_then(|_| serde_json::from_slice(&buf).map_err(|_| "Expected JSON".into()))
-                .and_then(|v| session::transact(path, |s| s.ui(v)));
+                .and_then(|v| {
+                    if broadcast {
+                        crate::publisher::request(v)
+                    } else {
+                        session::transact(path, |s| s.ui(v))
+                    }
+                });
             ("application/json", response(result).to_string())
         }
     } else if let (Method::Get | Method::Head, Some((mime, asset))) =

@@ -44,7 +44,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     return response.result;
   }
   class SharedStudio {
-    constructor(read, replace, report, link) {
+    constructor(read, replace, report, link, broadcast) {
+      this.broadcast = broadcast;
       this.read = read;
       this.replace = replace;
       this.report = report;
@@ -72,7 +73,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.receipt = { id: d.id, status, response };
         this.schedule(0);
       };
-      if (!this.sharing || !this.link.bridge || this.link.pending) {
+      if (d.intent && this.sharing && this.link.direct) {
+        this.broadcast(d.intent).then(
+          () => receipt("advertised"),
+          (e) => {
+            receipt("failed");
+            this.report(e.message);
+          },
+        );
+        return;
+      }
+      if (!this.sharing || !this.link.bridge || this.link.pending || d.intent) {
         receipt("failed");
         return;
       }
@@ -110,12 +121,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           owner,
           scope: this.link.codec?.scope,
           detected: this.link.detected,
+          direct: this.link.direct,
           release: this.release,
           receipt: this.receipt,
         });
         this.receipt = undefined;
         this.release = false;
       }
+      const codec = this.link.codec;
       try {
         const r = await post(req);
         this.revision = r.revision;
@@ -133,7 +146,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           }
           if (!same(current, r.state)) this.replace(r.state);
         }
-        if (r.delivery) this.deliver(r.delivery);
+        if (r.delivery && codec === this.link.codec) this.deliver(r.delivery);
         this.error = null;
       } catch (e) {
         if (this.sharing) this.share(false);
