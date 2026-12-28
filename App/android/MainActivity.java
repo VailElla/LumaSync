@@ -118,11 +118,12 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private void emit(String channel, String type, Object... items) {
+    private void emit(String channel, int connection, String type, Object... items) {
         JSONObject obj = new JSONObject();
         try {
             obj.put("type",type);
             obj.put("channel",channel);
+            obj.put("connection",connection);
             for (int i=0; i<items.length; i+=2) obj.put((String)items[i],items[i+1]);
         } catch (JSONException ignored) { return; }
         runOnUiThread(() -> {
@@ -138,6 +139,7 @@ public final class MainActivity extends Activity {
         switch (req.getString("op")) {
             case "close": if(pending!=null && choose(pending)==radio)pending=null; radio.close(); break;
             case "scan":
+                radio.connection=req.optInt("connection");
                 if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
                     radio.error("Bluetooth LE unsupported");return;
                 }
@@ -188,8 +190,9 @@ public final class MainActivity extends Activity {
 
     private final class Radio extends BluetoothGattCallback {
         final String channel;
+        int connection;
         Radio(String channel){ this.channel=channel; }
-        void emit(String type,Object... args){ MainActivity.this.emit(channel,type,args); }
+        void emit(String type,Object... args){ MainActivity.this.emit(channel,connection,type,args); }
         void error(String reason){ emit("error","text",reason); }
         final Handler handler = new Handler(Looper.getMainLooper());
         final ArrayList<BluetoothDevice> devices = new ArrayList<>();

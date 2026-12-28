@@ -410,22 +410,40 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   const groupLabels = Object.fromEntries(
     Array.from({ length: 16 }, (_, i) => [i, i.toString(16).toUpperCase()]),
   );
-  const panelValue = () =>
-    lastPanel
-      ? (lastPanel.on ? t("On", "开灯") : t("Off", "关灯")) +
+  function panelValue() {
+    const group = groupLabels[panelGroup];
+    if (input.observedGroup != null && input.observedGroup !== panelGroup) {
+      const other = groupLabels[input.observedGroup];
+      return t(
+        `Receiving group ${other}. Only group ${group} is selected. Adjust ${group} on the handheld or choose ${other} above.`,
+        `收到主控 ${other} 组的操作，当前只听 ${group} 组。请在主控调节 ${group} 组，或在上方选择 ${other} 组。`,
+      );
+    }
+    if (lastPanel) {
+      return (
+        t(`Input ${group} · `, `主控 ${group} 组 · `) +
+        (lastPanel.on ? t("On", "开灯") : t("Off", "关灯")) +
         " · " +
         lastPanel.dim +
         "% · " +
         lastPanel.cct * 100 +
         " K"
+      );
+    }
+    return input.hasReports
+      ? t(
+          "Controller reports only. Check that the linked firmware is installed, then adjust the modeling light.",
+          "只收到主控回报，未收到联动操作。请核对联动版固件，再调节造型灯。",
+        )
       : t(
-          "Adjust this group’s modeling light on the handheld to check the reading here.",
-          "在主控上调节这组的造型灯亮度，看看这里的数值有没有变化。",
+          `Adjust the modeling light in group ${group} on the handheld to check the reading here.`,
+          `在主控上调节 ${group} 组造型灯亮度，看看这里的数值有没有变化。`,
         );
+  }
   function stopFollowing() {
     if (binding) link.cancelPublication(binding);
     pending = binding = lastPanel = draftOwner = null;
-    input.reset(panel.ready ? panelGroup : undefined);
+    input.select(panel.ready ? panelGroup : undefined);
     const hint = document.querySelector('[data-action="handheld"] small');
     if (hint) hint.textContent = panelSummary();
   }
@@ -433,7 +451,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (event.type === "input") {
       for (const value of input.push(event.bytes)) {
         lastPanel = value;
-        if ($("panel-value")) $("panel-value").textContent = panelValue();
         if (binding && link.direct) {
           directPanel(value);
         } else if (binding) {
@@ -441,6 +458,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           forward();
         }
       }
+      if ($("panel-value")) $("panel-value").textContent = panelValue();
       return;
     }
     if (event.type === "found") {
@@ -452,6 +470,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       event.type === "error" ||
       event.type === "ready"
     ) {
+      input.reset();
       stopFollowing();
       panelIssue = panel.ready ? "" : explain(event.text || "Disconnected");
       if (panelIssue) toast(panelIssue);
@@ -594,8 +613,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               (canFollow()
                 ? note(
                     t(
-                      "Sync power, brightness and temperature.",
-                      "同步开关、亮度和色温。",
+                      "Follow power, brightness and temperature. Check the lamp itself to confirm each change.",
+                      "联动开关、亮度和色温。这里显示主控输入，实际效果请看灯具。",
                     ),
                   ) +
                   btn(
@@ -642,7 +661,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       else if (panel.ready && canFollow()) {
         const { mask, gid, mode } = displayedLight();
         input.discardPartial();
-        lastPanel = pending = null;
+        pending = null;
         binding = { codec: link.codec, output: { mask, gid, mode } };
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
@@ -688,7 +707,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   let pairing = "",
     relayEnabled,
     testLevel = 5,
-    radioBusy = false;
+    trial = null;
+  const trialBusy = () => link.direct && trial === link.codec;
   const jobs = [];
   let transmitting = false;
 
@@ -723,37 +743,82 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       (!job.ticket || shared?.owner === job.ticket.owner)
     );
   }
+  function nextChange(job) {
+    if (!currentJob(job)) throw Error("Connection changed");
+    // Newer dial values can still be live after an older field expires.
+    // Never renew a queued change merely because the dial is still moving.
+    const now = Date.now();
+    while (job.owner && job.changes[0]?.expiresAt <= now) job.changes.shift();
+    const change = job.changes[0];
+    if (!change || change.expiresAt <= now) throw Error("Delivery expired");
+    return change;
+  }
   async function drain() {
     if (transmitting) return;
     transmitting = true;
     while (jobs.length) {
       const job = jobs[0];
       try {
-        while (job.intents.length) {
+        while (job.changes.length) {
           if (!currentJob(job)) throw Error("Connection changed");
           const publish = async () => {
-            if (!currentJob(job)) throw Error("Connection changed");
-            if (Date.now() >= job.expiresAt) throw Error("Delivery expired");
+            const requested = nextChange(job);
             const slot = shared
               ? await shared.reserve(emitter.seq, job.ticket)
               : null;
-            const expiresAt = Math.min(
-              job.expiresAt,
-              slot?.expiresAt ?? Infinity,
-            );
-            if (!currentJob(job)) throw Error("Connection changed");
-            if (Date.now() >= expiresAt) throw Error("Delivery expired");
-            const intent = job.intents.shift();
-            if (job.ticket && draftOwner === job.ticket) applyDesired([intent]);
-            status(t("Sending…", "正在发送…"));
-            await link.publish(
-              emitter.packet(intent, slot?.seq, job.test),
-              { expiresAt, publication: slot?.publication },
-              job.owner ?? job.ticket?.owner,
-              slot?.publication
-                ? () => shared.cancelPublication(slot.publication)
-                : undefined,
-            );
+            let reservation = slot?.publication;
+            const cancel = reservation
+              ? () => {
+                  if (!reservation) return;
+                  shared.cancelPublication(reservation);
+                  reservation = null;
+                }
+              : undefined;
+            let submittedDeadline = Infinity;
+            try {
+              // Input can be coalesced or revoked during the reservation.
+              const change = nextChange(job);
+              if (
+                job.owner &&
+                change !== requested &&
+                slot &&
+                Date.now() >= slot.expiresAt
+              ) {
+                // The replacement still has time to get its own reservation.
+                cancel?.();
+                return;
+              }
+              const expiresAt = Math.min(
+                change.expiresAt,
+                slot?.expiresAt ?? Infinity,
+              );
+              if (Date.now() >= expiresAt) throw Error("Delivery expired");
+              const { intent } = job.changes.shift();
+              if (job.ticket && draftOwner === job.ticket)
+                applyDesired([intent]);
+              status(t("Sending…", "正在发送…"));
+              submittedDeadline = expiresAt;
+              await link.publish(
+                emitter.packet(intent, slot?.seq, job.test),
+                { expiresAt, publication: slot?.publication },
+                job.owner ?? job.ticket?.owner,
+                cancel,
+              );
+            } catch (error) {
+              cancel?.();
+              // A desktop write can expire while waiting for the adapter.
+              // Never replay it, but keep newer input on this same binding.
+              if (
+                job.owner &&
+                slot?.publication &&
+                currentJob(job) &&
+                job.changes.length &&
+                Date.now() >= submittedDeadline &&
+                error.message?.includes("Delivery expired")
+              )
+                return;
+              throw error;
+            }
           };
           if (shared) await emitter.exclusive(publish);
           else await publish();
@@ -784,14 +849,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     else if (!test) applyDesired(intents);
     // Only merge adjacent operations from this binding. Manual edits and
     // CLI requests keep their position and their own completion receipt.
+    const changes = intents.map((intent) => ({ intent, expiresAt }));
     const tail = jobs.at(-1);
     if (owner && tail?.owner === owner) {
-      for (const next of intents) {
-        tail.intents =
-          next.command === "off"
+      for (const next of changes) {
+        tail.changes =
+          next.intent.command === "off"
             ? []
-            : tail.intents.filter((i) => i.command !== next.command);
-        tail.intents.push(next);
+            : tail.changes.filter(
+                (i) => i.intent.command !== next.intent.command,
+              );
+        tail.changes.push(next);
       }
       return Promise.resolve();
     }
@@ -799,11 +867,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       jobs.push({
         codec: link.codec,
         group: emitter.group,
-        intents,
+        changes,
         owner,
         ticket,
         test,
-        expiresAt,
         resolve,
         reject,
       });
@@ -815,6 +882,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const intents = Luma.rust("panelChanges", { panel: value });
     transmit(intents, { owner }).catch((error) => {
       if (binding !== owner) return;
+      // Manual and CLI edits split one binding's input into separate jobs.
+      // Expiry before an edit must not revoke a newer job behind it.
+      if (
+        error.message?.includes("Delivery expired") &&
+        jobs.some((job) => job.owner === owner)
+      )
+        return;
       stopFollowing();
       panelIssue = explain(error);
       toast(panelIssue);
@@ -869,6 +943,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   function nextTestLevel() {
     return pairing === "tested" && testLevel === 5 ? 10 : 5;
   }
+  function savedLamps() {
+    if (emitter.groups.size <= Number(emitter.known)) return "";
+    const choices = {};
+    if (!emitter.known)
+      choices[""] = t("Choose a saved group", "选择已保存的灯组");
+    for (const group of emitter.groups)
+      choices[group] = t("Lamp group ", "灯组 ") + group;
+    return select(
+      "saved-lamp",
+      t("Saved groups", "已保存的灯组"),
+      emitter.known ? emitter.group : "",
+      choices,
+    );
+  }
   function directScreen() {
     if (!link.direct) {
       return card(
@@ -901,12 +989,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             : ""),
       );
     }
-    const disabled = radioBusy ? "disabled" : "";
+    const disabled = trialBusy() ? "disabled" : "";
     const known = emitter.known;
     const nextLevel = nextTestLevel();
     return (
       card(
         row(title(lampName()) + btn("disconnect", t("Close", "退出"))) +
+          savedLamps() +
           (Lighting.viaRelay
             ? note(t("Via ", "通过电脑发送 · ") + esc(link.name || "Windows"))
             : "") +
@@ -1061,7 +1150,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       relayEnabled = info.relay;
       return render();
     }
-    if (!link.direct || radioBusy) return;
+    if (!link.direct || trialBusy()) return;
     if (id === "direct-forget")
       return ask(
         t("Remove this group from this device?", "从本机移除这个灯组？"),
@@ -1076,7 +1165,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const pair = id === "direct-pair";
       testLevel = pair ? 5 : nextTestLevel();
       const current = link.codec;
-      radioBusy = true;
+      trial = current;
       pairing = pair ? "" : "sent";
       render();
       try {
@@ -1084,6 +1173,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           [pair ? { command: "pair" } : { command: "dim", value: testLevel }],
           { test: true },
         );
+        if (link.codec !== current) return;
         pairing = pair ? "sent" : "tested";
         status(
           pair
@@ -1093,8 +1183,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 "已发出 " + testLevel + "% 亮度指令。",
               ),
         );
+      } catch (error) {
+        if (link.codec === current) throw error;
       } finally {
-        radioBusy = false;
+        if (trial === current) trial = null;
         if (link.codec === current) render();
       }
       return;
@@ -2093,8 +2185,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   document.addEventListener("change", async ({ target: el }) => {
     const [prefix, key] = el.id.split("-");
     try {
-      if (el.id === "lamp-group") {
-        const group = read(el.id);
+      if (el.id === "lamp-group" || el.id === "saved-lamp") {
+        if (el.id === "saved-lamp" && el.value === "") return;
+        const group = Number(read(el.id));
         if (emitter.group !== group) changeLamp(group);
         return;
       }

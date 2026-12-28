@@ -105,10 +105,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.reset();
     }
     reset(group) {
+      this.cursor = null;
+      this.progress = 0;
+      this.recent = new Map();
+      this.latest = new Array(16);
+      this.select(group);
+    }
+    // A new binding does not restart the counter on a connected handheld.
+    select(group) {
       this.group = group;
+      this.observedGroup = null;
+      this.hasReports = false;
       this.discardPartial();
-      this.previous = null;
-      this.cursor = 0;
     }
     discardPartial() {
       this.queue = [];
@@ -148,29 +156,43 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             continue;
           }
           this.queue.splice(0, frame.length);
-          if (cmd !== 190) continue;
+          if (cmd !== 190) {
+            this.hasReports = true;
+            continue;
+          }
           let event;
           try {
             event = rust("panel", { data: frame });
           } catch {
             continue;
           }
-          // Other groups share the counter but never control this lamp.
-          const step = (event.seq - this.cursor) & 255;
+          // Track every group during preview as well as while following.
+          // A delayed on may arrive after a newer off. It cannot supply
+          // the missing steps needed to prove its own sequence rollover.
+          const step = (event.seq - (this.cursor ?? event.seq)) & 255;
           const advance = step < 128 ? step : 0;
-          if (event.group !== this.group) {
-            this.cursor += advance;
+          // A gap can reuse a sequence byte without proving a full turn.
+          // Retain distinct frames in arrival order until each ages out.
+          for (const [key, at] of this.recent) {
+            if (this.progress - at < 255) break;
+            this.recent.delete(key);
+          }
+          const key = frame.join(",");
+          if (this.recent.has(key)) continue;
+          const last = this.latest[event.group];
+          if (
+            last?.seq === event.seq &&
+            this.progress + advance - last.at < 256
+          )
             continue;
-          }
-          if (event.seq === this.previous?.seq) {
-            // A byte-identical retry cannot fill a gap and prove its own wrap.
-            const same = frame.every((b, i) => b === this.previous.frame[i]);
-            const progress = this.cursor - event.seq;
-            if (same ? progress < 255 : progress + advance < 256) continue;
-          }
-          this.previous = { seq: event.seq, frame };
+          // A long gap gives no rollover credit. The next adjacent pair
+          // still counts from the newly observed sequence.
           this.cursor = event.seq;
-          events.push(event);
+          this.progress += advance;
+          this.recent.set(key, this.progress);
+          this.latest[event.group] = { seq: event.seq, at: this.progress };
+          this.observedGroup = event.group;
+          if (event.group === this.group) events.push(event);
         }
       }
       return events;

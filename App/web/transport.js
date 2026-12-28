@@ -128,7 +128,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     constructor(onEvent, channel = "light") {
       this.channel = channel;
       channels.set(channel, this);
-      this.post = (message) => post({ ...message, channel });
+      this.connection = 0;
+      this.post = (message) =>
+        post({ ...message, channel, connection: this.connection });
       this.onEvent = onEvent;
       this.keys = new Wire.MeshKeys();
       this.native = !!native;
@@ -142,6 +144,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.stream = new ResponseStream(this.codec);
     }
     idle() {
+      ++this.connection;
+      this.listeners?.abort();
+      this.listeners = null;
       clearTimeout(this.timer);
       this.pending?.fail(Error("Disconnected"));
       this.kind = "idle";
@@ -183,6 +188,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     event(e) {
       if (this.kind === "idle") return;
+      // A WebView may deliver an already posted event after a reconnect.
+      if (e.connection != null && e.connection !== this.connection) return;
       if (e.type === "error" || e.type === "closed" || e.type === "inspected") {
         const name = this.name;
         this.close();
@@ -331,6 +338,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     async connect({ kind, profile, scope, service, write, notify, path }) {
       if (this.kind !== "idle") throw Error("Disconnect first");
+      const connection = this.connection;
+      const current = () => connection === this.connection;
       if (kind === "serial") profile = "Bridge";
       if (profile === "Bridge") this.setCodec(scope);
       if (profile === "Direct") this.codec = {};
@@ -373,15 +382,21 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.event({ type: "ready" });
         } else if (kind === "serial") {
           if (!navigator.serial) throw Error("Web Serial unavailable");
-          this.port = await navigator.serial.requestPort();
-          await this.port.open({
+          const port = await navigator.serial.requestPort();
+          if (!current()) return;
+          await port.open({
             baudRate: 115200,
             dataBits: 8,
             stopBits: 1,
             parity: "none",
             flowControl: "none",
           });
-          this.reader = this.port.readable.getReader();
+          if (!current()) {
+            if (this.port !== port) await port.close();
+            return;
+          }
+          this.port = port;
+          this.reader = port.readable.getReader();
           this.read(this.reader);
           this.event({ type: "ready" });
         } else {
@@ -394,6 +409,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 ? ["fec0", "1828", "fee9", "a002"].map(uuid)
                 : [service],
           });
+          if (!current()) return;
           const other = channels.get(
             this.channel === "light" ? "panel" : "light",
           );
@@ -402,11 +418,26 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.device = device;
           this.name = device.name || "";
           this.connectingNow();
-          device.addEventListener("gattserverdisconnected", () => {
-            if (this.device === device) this.event({ type: "closed" });
-          });
+          // Browsers can reuse both the device and characteristic objects.
+          // Remove old listeners and guard events already on the event loop.
+          this.listeners = new AbortController();
+          const { signal } = this.listeners;
+          device.addEventListener(
+            "gattserverdisconnected",
+            () => {
+              if (current()) this.event({ type: "closed" });
+            },
+            { signal },
+          );
           const server = await device.gatt.connect();
-          if (this.device !== device) return device.gatt.disconnect();
+          if (!current()) {
+            if (
+              this.device?.id !== device.id &&
+              other?.device?.id !== device.id
+            )
+              device.gatt.disconnect();
+            return;
+          }
           let svc;
           if (profile === "Nearby") {
             try {
@@ -427,13 +458,15 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 if (e.name !== "NotFoundError") throw e;
               }
             }
-            if (this.device === device)
-              this.event({ type: "inspected", services });
+            if (current()) this.event({ type: "inspected", services });
             return;
           }
           svc ??= await server.getPrimaryService(service);
+          if (!current()) return;
           if (profile !== "Panel") {
-            this.writer = await svc.getCharacteristic(write);
+            const writer = await svc.getCharacteristic(write);
+            if (!current()) return;
+            this.writer = writer;
             if (
               !this.writer.properties.write &&
               !this.writer.properties.writeWithoutResponse
@@ -442,20 +475,28 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           }
           if (notify) {
             const rx = await svc.getCharacteristic(notify);
-            rx.addEventListener("characteristicvaluechanged", (e) => {
-              if (device !== this.device) return;
-              const v = e.target.value;
-              this.event({
-                type: "data",
-                hex: hex(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)),
-              });
-            });
+            if (!current()) return;
+            rx.addEventListener(
+              "characteristicvaluechanged",
+              (e) => {
+                if (!current()) return;
+                const v = e.target.value;
+                this.event({
+                  type: "data",
+                  hex: hex(
+                    new Uint8Array(v.buffer, v.byteOffset, v.byteLength),
+                  ),
+                });
+              },
+              { signal },
+            );
             await rx.startNotifications();
           }
-          if (device === this.device)
+          if (current())
             this.event({ type: "ready", detected: profile === "Nearby" });
         }
       } catch (e) {
+        if (!current()) return;
         await this.close();
         throw e;
       }

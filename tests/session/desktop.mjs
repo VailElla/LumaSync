@@ -22,7 +22,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function fixture(t) {
+async function fixture(t, { firstReservationAge = 0 } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "lumasync-test-"));
   const args = ["--json", "--state", join(folder, "test.json")];
   const server = spawn(exe, [...args, "serve"]);
@@ -105,6 +105,8 @@ async function fixture(t) {
       // Wait *before* the transmitter starts, as when another write owns
       // the radio. Read the genuine service's reservation after the wait.
       await barrier({ waiting: true });
+      if (Date.now() >= req.expiresAt)
+        return route.fulfill({ json: { ok: false, error: "Delivery expired" } });
       if (req.publication) {
         const state = JSON.parse(
           await readFile(join(folder, "test.json"), "utf8"),
@@ -130,6 +132,14 @@ async function fixture(t) {
     if (req.owner) polls.push(req);
     const response = await route.fetch();
     const body = await response.json();
+    if (req.reserve && firstReservationAge) {
+      // Align the first real service reservation with the simulated dial time.
+      // Its ID remains live so the test can verify explicit cancellation.
+      body.result.expiresAt -= firstReservationAge;
+      firstReservationAge = 0;
+      await barrier({ req, body });
+      return route.fulfill({ response, json: body });
+    }
     if (req.cancelPublication && body.ok) revoked.push(req.cancelPublication);
     await barrier({ req, body });
     await route.fulfill({ response });
@@ -365,3 +375,84 @@ for (const source of ["manual", "handheld"]) {
     },
   );
 }
+
+async function connectHandheld(ui) {
+  await ui.page.evaluate(() => {
+    // A browser can return the same BluetoothDevice for both selections.
+    // Hold callback copies to model events dispatched before cancellation.
+    const connections = [];
+    const device = {
+      id: "reused-handheld",
+      name: "Dial",
+      addEventListener: (_, close) => connections.push({ close }),
+      gatt: {
+        connect: async () => ({
+          getPrimaryService: async () => ({
+            getCharacteristic: async () => ({
+              addEventListener: (_, notify) => {
+                connections.at(-1).notify = notify;
+              },
+              startNotifications: async () => {},
+            }),
+          }),
+        }),
+        disconnect: () => {},
+      },
+    };
+    Object.defineProperty(navigator, "bluetooth", {
+      value: { requestDevice: async () => device },
+    });
+    window.inject = (index, frame) => {
+      if (!frame) return connections[index].close();
+      const value = new DataView(Uint8Array.from(Wire.parse(frame)).buffer);
+      connections[index].notify({ target: { value } });
+    };
+  });
+  await ui.click("handheld");
+  await ui.click("panel-scan");
+  await ui.click("follow");
+}
+
+for (const stage of ["reservation", "adapter"]) {
+  test("a fresh off survives an expired " + stage + " wait", async (t) => {
+    const age = 8100;
+    const f = await fixture(t, { firstReservationAge: age });
+    const ui = await f.open();
+    await connectHandheld(ui);
+    const hold = f.pause(({ req, waiting }) =>
+      stage === "reservation" ? req?.reserve : waiting,
+    );
+    await ui.page.clock.setFixedTime(new Date(Date.now() - age));
+    await ui.page.evaluate(() => inject(0, "F0BE080102020A01342A023A"));
+    await hold.entered;
+    await ui.page.clock.setFixedTime(new Date());
+    await ui.page.evaluate(() => inject(0, "F0BE080102030A000541016C"));
+    hold.resume();
+    await f.until(() => f.packets.length);
+    assert.deepEqual(f.packets.map((p) => [p[13], p[14]]), [[1, 66]]);
+    await f.until(() => f.revoked.length === 1);
+  });
+}
+
+test("old Web Bluetooth callbacks cannot publish after reconnecting the same handheld", async (t) => {
+  const f = await fixture(t);
+  const ui = await f.open();
+  await connectHandheld(ui);
+  await ui.click("panel-close");
+  await ui.click("panel-scan");
+  await ui.click("follow");
+  await ui.page.evaluate(() => {
+    inject(0, "F0BE080102010A01052E0712");
+    inject(0);
+    inject(1, "F0BE080102030A000541016C");
+  });
+  await f.until(() => f.packets.length > 0);
+  assert.deepEqual(
+    f.packets.map((p) => p[14]),
+    [66],
+  );
+  assert.equal(
+    await ui.page.locator('[data-action="follow"]').innerText(),
+    "Stop following",
+  );
+});
