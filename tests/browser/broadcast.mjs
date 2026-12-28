@@ -342,6 +342,30 @@ test("an in-flight dial event cannot overwrite a later manual adjustment or repl
   await ui.sent(6);
 });
 
+test("expired fields before a manual edit cannot cancel a later handheld off", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.follow();
+  await ui.hold();
+  await ui.send(multiple);
+  await ui.sent(3);
+  await ui.click("lights");
+  await ui.page.evaluate(() => {
+    const now = Date.now();
+    Date.now = () => now + 8100;
+  });
+  await ui.click("direct-on");
+  await ui.send(off);
+  await ui.ack();
+  await ui.sent(4);
+  await ui.ack();
+  assert.deepEqual(
+    (await ui.packets()).slice(2).map((p) => p[14]),
+    [65, 65, 66],
+  );
+  await ui.ack();
+});
+
 test("only the latest pending value per changed field is broadcast and power-off drops the rest", async (t) => {
   const ui = await client(t);
   await ui.pair();

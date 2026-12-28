@@ -882,6 +882,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const intents = Luma.rust("panelChanges", { panel: value });
     transmit(intents, { owner }).catch((error) => {
       if (binding !== owner) return;
+      // Manual and CLI edits split one binding's input into separate jobs.
+      // Expiry before an edit must not revoke a newer job behind it.
+      if (
+        error.message?.includes("Delivery expired") &&
+        jobs.some((job) => job.owner === owner)
+      )
+        return;
       stopFollowing();
       panelIssue = explain(error);
       toast(panelIssue);
