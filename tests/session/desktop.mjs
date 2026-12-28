@@ -22,7 +22,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function fixture(t) {
+async function fixture(t, { firstReservationAge = 0 } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "lumasync-test-"));
   const args = ["--json", "--state", join(folder, "test.json")];
   const server = spawn(exe, [...args, "serve"]);
@@ -132,6 +132,14 @@ async function fixture(t) {
     if (req.owner) polls.push(req);
     const response = await route.fetch();
     const body = await response.json();
+    if (req.reserve && firstReservationAge) {
+      // Align the first real service reservation with the simulated dial time.
+      // Its ID remains live so the test can verify explicit cancellation.
+      body.result.expiresAt -= firstReservationAge;
+      firstReservationAge = 0;
+      await barrier({ req, body });
+      return route.fulfill({ response, json: body });
+    }
     if (req.cancelPublication && body.ok) revoked.push(req.cancelPublication);
     await barrier({ req, body });
     await route.fulfill({ response });
@@ -407,15 +415,17 @@ async function connectHandheld(ui) {
 
 for (const stage of ["reservation", "adapter"]) {
   test("a fresh off survives an expired " + stage + " wait", async (t) => {
-    const f = await fixture(t);
+    const age = 8100;
+    const f = await fixture(t, { firstReservationAge: age });
     const ui = await f.open();
     await connectHandheld(ui);
     const hold = f.pause(({ req, waiting }) =>
       stage === "reservation" ? req?.reserve : waiting,
     );
+    await ui.page.clock.setFixedTime(new Date(Date.now() - age));
     await ui.page.evaluate(() => inject(0, "F0BE080102020A01342A023A"));
     await hold.entered;
-    await wait(8100);
+    await ui.page.clock.setFixedTime(new Date());
     await ui.page.evaluate(() => inject(0, "F0BE080102030A000541016C"));
     hold.resume();
     await f.until(() => f.packets.length);
