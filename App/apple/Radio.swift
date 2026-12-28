@@ -4,7 +4,8 @@ import Foundation
 
 // WebKit, central callbacks and serial events share the main queue.
 final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
-  private let emit: ([String: Any]) -> Void
+  private let deliver: ([String: Any]) -> Void
+  private var connection = 0
   weak var counterpart: Radio?
   private var central: CBCentralManager?
   private var devices: [CBPeripheral] = []
@@ -23,7 +24,13 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var port: SerialPort?
   #endif
 
-  init(emit: @escaping ([String: Any]) -> Void) { self.emit = emit }
+  init(emit: @escaping ([String: Any]) -> Void) { self.deliver = emit }
+
+  private func emit(_ event: [String: Any]) {
+    var message = event
+    message["connection"] = connection
+    deliver(message)
+  }
 
   func close() {
     #if os(macOS)
@@ -74,6 +81,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       close()
     case "scan":
       close()
+      connection = body["connection"] as? Int ?? 0
       inputOnly = body["profile"] as? String == "Panel"
       relay = body["profile"] as? String == "Direct"
       inspecting = body["profile"] as? String == "Nearby"
@@ -103,9 +111,11 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     #if os(macOS)
     case "serial":
       close()
+      connection = body["connection"] as? Int ?? 0
       guard let path = body["path"] as? String else { return fail("Missing serial port") }
       do {
-        port = try SerialPort(path: path) { [weak self] data in
+        port = try SerialPort(path: path) { [weak self, connection] data in
+          guard self?.connection == connection else { return }
           if let data { self?.receive(data) }
           else { self?.close(); self?.emit(["type": "closed"]) }
         }

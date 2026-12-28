@@ -365,3 +365,59 @@ for (const source of ["manual", "handheld"]) {
     },
   );
 }
+
+test("old Web Bluetooth callbacks cannot publish after reconnecting the same handheld", async (t) => {
+  const f = await fixture(t);
+  const ui = await f.open();
+  await ui.page.evaluate(() => {
+    // A browser can return the same BluetoothDevice for both selections.
+    // Hold callback copies to model events dispatched before cancellation.
+    const connections = [];
+    const device = {
+      id: "reused-handheld",
+      name: "Dial",
+      addEventListener: (_, close) => connections.push({ close }),
+      gatt: {
+        connect: async () => ({
+          getPrimaryService: async () => ({
+            getCharacteristic: async () => ({
+              addEventListener: (_, notify) => {
+                connections.at(-1).notify = notify;
+              },
+              startNotifications: async () => {},
+            }),
+          }),
+        }),
+        disconnect: () => {},
+      },
+    };
+    Object.defineProperty(navigator, "bluetooth", {
+      value: { requestDevice: async () => device },
+    });
+    window.inject = (index, frame) => {
+      if (!frame) return connections[index].close();
+      const value = new DataView(Uint8Array.from(Wire.parse(frame)).buffer);
+      connections[index].notify({ target: { value } });
+    };
+  });
+  await ui.click("handheld");
+  await ui.click("panel-scan");
+  await ui.click("follow");
+  await ui.click("panel-close");
+  await ui.click("panel-scan");
+  await ui.click("follow");
+  await ui.page.evaluate(() => {
+    inject(0, "F0BE080102010A01052E0712");
+    inject(0);
+    inject(1, "F0BE080102030A000541016C");
+  });
+  await f.until(() => f.packets.length > 0);
+  assert.deepEqual(
+    f.packets.map((p) => p[14]),
+    [66],
+  );
+  assert.equal(
+    await ui.page.locator('[data-action="follow"]').innerText(),
+    "Stop following",
+  );
+});

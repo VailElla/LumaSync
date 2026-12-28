@@ -303,3 +303,43 @@ test("native scan, status, trigger input and bridge output stay separate; discon
   delete globalThis.window;
   delete globalThis.AndroidBridge;
 });
+
+test("deduplication follows each group's history across pauses, gaps and a full turn", () => {
+  const frame = (model, seq, group, on = 1) => {
+    const data = [240, 190, 8, 1, model, seq & 255, group, on, 48, 43, 1];
+    return [...data, Wire.maxim(data)];
+  };
+  const input = new Wire.PanelInput();
+  for (let model = 1; model <= 5; model++) {
+    for (let group = 0; group < 16; group++) {
+      const other = (group + 1) % 16;
+      input.reset(group);
+      const on = frame(model, 200, group);
+      const off = frame(model, 201, group, 0);
+      input.push(frame(model, 1, group));
+      assert.deepEqual(
+        input.push([...on, ...off, ...on]).map((e) => e.on),
+        [true, false],
+      );
+      input.select(other);
+      assert.deepEqual(input.push([...on, ...off]), []);
+      // The jump from 1 to 200 cannot prove a turn, but 201..199 can.
+      for (let i = 2; i < 256; i++) {
+        const change = frame(model, 200 + i, other);
+        assert.equal(input.push(change).length, 1);
+        if (i === 129 || i === 254) {
+          input.select(group);
+          assert.deepEqual(input.push(on), []);
+          input.select(other);
+        }
+      }
+      input.select(group);
+      assert.deepEqual(
+        input.push([...on, ...on, ...off, ...off]).map((e) => e.on),
+        [true, false],
+      );
+      input.reset(group);
+      assert.equal(input.push(off).length, 1);
+    }
+  }
+});

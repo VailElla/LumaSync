@@ -39,11 +39,15 @@ A separate firmware replay produced `F0 BE 08 01 02 01 0A 01 28 2B 04 8B` for 43
 
 Bind one input group to a separate output. Valid changes on other groups advance the handheld sequence but never control the chosen lamp. If A sends sequence 2, B sends 3 through 255 then 0 and 1, the next A change at 2 is new. To recognize a full turn, accumulate observed forward steps of 1–127 between valid events. For an exact copy of the last selected event, require 255 steps of independent progress first. Otherwise a delayed copy after 129 steps could appear to complete a turn by bridging a gap of 127. This deliberately drops an identical repeat if the final intermediate notifications were lost. Once the preceding sequence is reached, even an old copy is indistinguishable from a genuine repeat. A whole turn lost in transit cannot be distinguished by sequence alone. Ignore malformed events, duplicates and status/echo messages (`B9` and `BA`). A disconnect discards the binding, queued changes and partial frames. Reconnecting must not replay a previous change. Never feed the output back to the input.
 
+Keep notification history for the lifetime of the input connection. Pausing, changing the selected group or moving to another lamp discards partial frames and unsent changes. It does not open a new input connection. Remember complete events seen during preview and on other groups. A repeated power-on must not undo a later power-off, including across 255 → 0. Apply the same 255-step rule to delayed copies of earlier events. A new connection starts with empty history.
+
 ## Direct lamp route
 
 The handheld is the input. For lights using the [manufacturer format](BLE-TRANSPORT-SPEC.md#white-light-packets), the app publishes commands itself on Windows or Android. Apple clients can use a [Windows relay](../architecture/CROSS-PLATFORM.md#white-light-output-without-a-controller). No `B1` write to the handheld is part of this route. A lamp must first be paired to the sender and its selected group.
 
 For example, bind input A (10) to lamp group 1. The 4300 K touch event produces only command `46`, step 42 (4296 K on the wire). The 52% touch event produces only `43` with value 52. A power-off event produces only `42`. A combined change to on, 4600 K and 5% yields `41`, `46` step 50 and `43` value 5 in that order. Only lamp packets consume the lamp sequence number. The handheld sequence is used independently to suppress duplicate input.
+
+Each new dial change gets its own eight-second delivery window. Coalescing an unsent field replaces that field and its deadline. It cannot extend an older field's lifetime or shorten a fresh power-off request. A change of lamp group also invalidates any pending pairing trial. Only the group that completed a brightness trial and received user confirmation can be saved.
 
 ## Hardware evidence
 

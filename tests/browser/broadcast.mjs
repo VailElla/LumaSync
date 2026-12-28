@@ -459,3 +459,266 @@ test("power-on pairing, relay and lamp controls fit narrow phones, tablets and l
   }
   assert.deepEqual(failures, []);
 });
+
+function panelEvent(
+  seq,
+  { group = 10, model = 2, dim = 38, cct = 46, on = 1, changed = 2 } = {},
+) {
+  const body = [
+    0xf0,
+    0xbe,
+    8,
+    1,
+    model,
+    seq & 255,
+    group,
+    on,
+    dim,
+    cct,
+    changed,
+  ];
+  let crc = 0;
+  for (const b of body) {
+    crc ^= b;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0x8c : 0);
+  }
+  return Buffer.from([...body, crc])
+    .toString("hex")
+    .toUpperCase();
+}
+
+for (const relay of [false, true]) {
+  const route = relay ? "Relay" : "Local";
+  test(
+    route +
+      " · an earlier power notification cannot switch a lamp back on after off",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.follow();
+      const on = panelEvent(255, { changed: 1 });
+      await ui.send(on);
+      await ui.send(panelEvent(0, { on: 0, changed: 1 }));
+      await ui.send(on);
+      assert.deepEqual(
+        (await ui.packets()).slice(2).map((p) => p[14]),
+        [65, 66],
+      );
+    },
+  );
+
+  test(
+    route +
+      " · keep input history while pausing or changing the selected group",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.follow();
+      await ui.send(dim);
+      await ui.click("follow");
+      await ui.click("follow");
+      await ui.send(dim);
+      await ui.page.locator("#panel-group").selectOption("11");
+      await ui.send(off);
+      await ui.page.locator("#panel-group").selectOption("10");
+      await ui.click("follow");
+      await ui.send(off);
+      await ui.send(panelEvent(4, { dim: 19 }));
+      assert.deepEqual(
+        (await ui.packets()).slice(2).map((p) => [p[14], p[18]]),
+        [
+          [67, 52],
+          [67, 19],
+        ],
+      );
+    },
+  );
+
+  test(
+    route +
+      " · a new off after a sustained dial sweep has its own delivery deadline",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.follow();
+      await ui.hold();
+      const packets = Array.from({ length: 25 }, (_, i) =>
+        panelEvent(i, { dim: 1 + i }),
+      );
+      packets.push(panelEvent(25, { on: 0, changed: 1 }));
+      await ui.page.evaluate(async (frames) => {
+        // Let each individual publication return inside its deadline while
+        // the full dial gesture lasts longer than any single command.
+        const start = Date.now();
+        let offset = 0;
+        Date.now = () => start + offset;
+        for (const hex of frames) {
+          lumaEvent({ channel: "panel", type: "data", hex });
+          offset += 350;
+          if (offset > 350) respond();
+          await new Promise((resume) => queueMicrotask(resume));
+        }
+      }, packets);
+      const rows = (await ui.packets()).slice(2);
+      assert.equal(rows.at(-1)[14], 66);
+      assert.equal(rows.filter((p) => p[14] === 66).length, 1);
+      await ui.ack();
+      assert.match(await ui.control("follow").innerText(), /停止联动/);
+    },
+  );
+}
+
+test("changing the lamp during a pending trial leaves the new group ready for pairing", async (t) => {
+  const ui = await client(t);
+  await ui.open();
+  await ui.hold();
+  await ui.click("direct-pair");
+  await ui.sent(1);
+  await ui.page.locator("#lamp-options > summary").click();
+  await ui.page.locator("#lamp-group").fill("2");
+  await ui.page.locator("#lamp-group").press("Tab");
+  await ui.ack();
+  assert.equal(await ui.control("direct-save").count(), 0);
+  assert.equal(await ui.control("direct-test").count(), 0);
+  assert.equal(await ui.control("direct-pair").isEnabled(), true);
+  await ui.click("direct-pair");
+  assert.equal((await ui.sent(2)).at(-1)[18], 2);
+  await ui.ack();
+});
+
+for (const relay of [false, true]) {
+  test(
+    (relay ? "Relay" : "Local") +
+      " · ignore native events already posted by an old connection",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.follow();
+      await ui.click("panel-close");
+      await ui.click("panel-scan");
+      await ui.click("pick-0");
+      await ui.click("follow");
+      const [old, current] = await ui.page.evaluate(() =>
+        requests
+          .filter((m) => m.channel === "panel" && m.op === "scan")
+          .map((m) => m.connection),
+      );
+      await ui.page.evaluate(
+        ({ old, current, multiple, off }) => {
+          lumaEvent({
+            channel: "panel",
+            connection: old,
+            type: "data",
+            hex: multiple,
+          });
+          lumaEvent({ channel: "panel", connection: old, type: "closed" });
+          lumaEvent({
+            channel: "panel",
+            connection: current,
+            type: "data",
+            hex: off,
+          });
+        },
+        { old, current, multiple, off },
+      );
+      assert.deepEqual(
+        (await ui.packets()).slice(2).map((p) => p[14]),
+        [66],
+      );
+      assert.notEqual(old, current);
+    },
+  );
+
+  test(
+    (relay ? "Relay" : "Local") +
+      " · a fresh dim cannot extend a stale temperature command",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.follow();
+      await ui.hold();
+      await ui.send(multiple);
+      await ui.page.evaluate((hex) => {
+        const now = Date.now();
+        Date.now = () => now + 8100;
+        lumaEvent({ channel: "panel", type: "data", hex });
+        respond();
+      }, dim);
+      const sent = await ui.sent(4);
+      assert.deepEqual(
+        sent.slice(2).map((p) => [p[14], p[18]]),
+        [
+          [65, 0],
+          [67, 52],
+        ],
+      );
+      await ui.ack();
+    },
+  );
+}
+
+test("input preview distinguishes controller reports, a different group and a selected event", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.click("handheld");
+  await ui.click("panel-scan");
+  await ui.click("pick-0");
+  const value = () => ui.page.locator("#panel-value").innerText();
+  const reports = await ui.page.evaluate(() => {
+    const codec = new Wire.SerialBridgeV1("include");
+    return [185, 186].map((cmd) =>
+      Wire.hex(codec.encode(cmd, Array(12).fill(0))),
+    );
+  });
+  for (const report of reports) {
+    await ui.send(report);
+    assert.match(await value(), /只收到主控回报/);
+  }
+  await ui.send(panelEvent(1, { group: 11 }));
+  assert.match(await value(), /主控 B 组.*A 组/);
+  await ui.page.locator("#panel-group").selectOption("11");
+  const preview = panelEvent(2, { group: 11, dim: 61 });
+  await ui.send(preview);
+  assert.match(await value(), /主控 B 组.*61%/);
+  await ui.click("follow");
+  await ui.send(preview);
+  await ui.send(panelEvent(3));
+  await ui.sent(2);
+  await ui.send(panelEvent(4, { group: 11, dim: 70 }));
+  assert.deepEqual(
+    (await ui.sent(3)).at(-1).slice(13),
+    [1, 67, 0, 1, 0, 70, 0],
+  );
+});
+
+test("returning to a saved lamp never repeats pairing or moves a binding across groups", async (t) => {
+  const ui = await client(t, true);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("back");
+  await ui.page.locator("#lamp-options > summary").click();
+  await ui.page.locator("#lamp-group").fill("0");
+  await ui.page.locator("#lamp-group").press("Tab");
+  const saved = ui.page.locator("#saved-lamp");
+  assert.equal(await saved.inputValue(), "");
+  await ui.click("direct-pair");
+  await ui.click("direct-test");
+  await ui.click("direct-save");
+  await ui.click("devices");
+  assert.equal(await saved.inputValue(), "0");
+  await saved.selectOption("1");
+  await ui.send(off);
+  await ui.sent(4);
+  await ui.click("adjust");
+  await ui.click("direct-on");
+  assert.deepEqual(
+    (await ui.sent(5))
+      .slice(2)
+      .map((p) => [p[14], p[14] === 16 ? p[18] : p[13]]),
+    [
+      [16, 0],
+      [67, 0],
+      [65, 1],
+    ],
+  );
+});
