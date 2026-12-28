@@ -762,7 +762,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         while (job.changes.length) {
           if (!currentJob(job)) throw Error("Connection changed");
           const publish = async () => {
-            nextChange(job);
+            const requested = nextChange(job);
             const slot = shared
               ? await shared.reserve(emitter.seq, job.ticket)
               : null;
@@ -774,9 +774,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   reservation = null;
                 }
               : undefined;
+            let submittedDeadline = Infinity;
             try {
               // Input can be coalesced or revoked during the reservation.
               const change = nextChange(job);
+              if (
+                job.owner &&
+                change !== requested &&
+                slot &&
+                Date.now() >= slot.expiresAt
+              ) {
+                // The replacement still has time to get its own reservation.
+                cancel?.();
+                return;
+              }
               const expiresAt = Math.min(
                 change.expiresAt,
                 slot?.expiresAt ?? Infinity,
@@ -786,6 +797,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               if (job.ticket && draftOwner === job.ticket)
                 applyDesired([intent]);
               status(t("Sending…", "正在发送…"));
+              submittedDeadline = expiresAt;
               await link.publish(
                 emitter.packet(intent, slot?.seq, job.test),
                 { expiresAt, publication: slot?.publication },
@@ -794,6 +806,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               );
             } catch (error) {
               cancel?.();
+              // A desktop write can expire while waiting for the adapter.
+              // Never replay it, but keep newer input on this same binding.
+              if (
+                job.owner &&
+                slot?.publication &&
+                currentJob(job) &&
+                job.changes.length &&
+                Date.now() >= submittedDeadline &&
+                error.message?.includes("Delivery expired")
+              )
+                return;
               throw error;
             }
           };

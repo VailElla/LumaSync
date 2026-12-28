@@ -107,7 +107,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     reset(group) {
       this.cursor = null;
       this.progress = 0;
-      this.recent = new Array(256);
+      this.recent = new Map();
       this.latest = new Array(16);
       this.select(group);
     }
@@ -171,13 +171,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           // the missing steps needed to prove its own sequence rollover.
           const step = (event.seq - (this.cursor ?? event.seq)) & 255;
           const advance = step < 128 ? step : 0;
-          const seen = this.recent[event.seq];
-          if (
-            seen &&
-            this.progress - seen.at < 255 &&
-            frame.every((b, i) => b === seen.frame[i])
-          )
-            continue;
+          // A gap can reuse a sequence byte without proving a full turn.
+          // Retain distinct frames in arrival order until each ages out.
+          for (const [key, at] of this.recent) {
+            if (this.progress - at < 255) break;
+            this.recent.delete(key);
+          }
+          const key = frame.join(",");
+          if (this.recent.has(key)) continue;
           const last = this.latest[event.group];
           if (
             last?.seq === event.seq &&
@@ -188,7 +189,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           // still counts from the newly observed sequence.
           this.cursor = event.seq;
           this.progress += advance;
-          this.recent[event.seq] = { frame, at: this.progress };
+          this.recent.set(key, this.progress);
           this.latest[event.group] = { seq: event.seq, at: this.progress };
           this.observedGroup = event.group;
           if (event.group === this.group) events.push(event);

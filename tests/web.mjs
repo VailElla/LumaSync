@@ -304,6 +304,25 @@ test("native scan, status, trigger input and bridge output stay separate; discon
   delete globalThis.AndroidBridge;
 });
 
+test("reusing a sequence after a gap does not erase an earlier power change", () => {
+  const input = new Wire.PanelInput();
+  const frame = (seq, group, on) => {
+    const data = [240, 190, 8, 1, 2, seq, group, on, 48, 43, 1];
+    return [...data, Wire.maxim(data)];
+  };
+  const on = frame(255, 10, 1);
+  for (const group of [10, 11]) {
+    input.reset(10);
+    assert.equal(input.push(on).length, 1);
+    assert.equal(input.push(frame(0, 10, 0)).length, 1);
+    // Missing notifications leave less than 255 steps of independent progress.
+    input.push(frame(127, 11, 0));
+    input.push(frame(255, group, 0));
+    input.push(frame(1, 10, 0));
+    assert.deepEqual(input.push(on), []);
+  }
+});
+
 test("deduplication follows each group's history across pauses, gaps and a full turn", () => {
   const frame = (model, seq, group, on = 1) => {
     const data = [240, 190, 8, 1, model, seq & 255, group, on, 48, 43, 1];

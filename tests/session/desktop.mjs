@@ -105,6 +105,8 @@ async function fixture(t) {
       // Wait *before* the transmitter starts, as when another write owns
       // the radio. Read the genuine service's reservation after the wait.
       await barrier({ waiting: true });
+      if (Date.now() >= req.expiresAt)
+        return route.fulfill({ json: { ok: false, error: "Delivery expired" } });
       if (req.publication) {
         const state = JSON.parse(
           await readFile(join(folder, "test.json"), "utf8"),
@@ -366,9 +368,7 @@ for (const source of ["manual", "handheld"]) {
   );
 }
 
-test("old Web Bluetooth callbacks cannot publish after reconnecting the same handheld", async (t) => {
-  const f = await fixture(t);
-  const ui = await f.open();
+async function connectHandheld(ui) {
   await ui.page.evaluate(() => {
     // A browser can return the same BluetoothDevice for both selections.
     // Hold callback copies to model events dispatched before cancellation.
@@ -403,6 +403,31 @@ test("old Web Bluetooth callbacks cannot publish after reconnecting the same han
   await ui.click("handheld");
   await ui.click("panel-scan");
   await ui.click("follow");
+}
+
+for (const stage of ["reservation", "adapter"]) {
+  test("a fresh off survives an expired " + stage + " wait", async (t) => {
+    const f = await fixture(t);
+    const ui = await f.open();
+    await connectHandheld(ui);
+    const hold = f.pause(({ req, waiting }) =>
+      stage === "reservation" ? req?.reserve : waiting,
+    );
+    await ui.page.evaluate(() => inject(0, "F0BE080102020A01342A023A"));
+    await hold.entered;
+    await wait(8100);
+    await ui.page.evaluate(() => inject(0, "F0BE080102030A000541016C"));
+    hold.resume();
+    await f.until(() => f.packets.length);
+    assert.deepEqual(f.packets.map((p) => [p[13], p[14]]), [[1, 66]]);
+    await f.until(() => f.revoked.length === 1);
+  });
+}
+
+test("old Web Bluetooth callbacks cannot publish after reconnecting the same handheld", async (t) => {
+  const f = await fixture(t);
+  const ui = await f.open();
+  await connectHandheld(ui);
   await ui.click("panel-close");
   await ui.click("panel-scan");
   await ui.click("follow");
