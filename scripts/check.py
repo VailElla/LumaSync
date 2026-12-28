@@ -13,10 +13,15 @@ for name in files:
     assert "\0" not in body
     assert not re.search(r"/Use[r]s/[^/]+/|/Volum[e]s/[^/]+/|gh[pousr]_[a-zA-Z0-9]{30}|BEGIN [A-Z ]*PRIVATE KEY-----", body), name
 pages = {p for p in files if p.startswith("README") and p.endswith(".md")}
-assert len(pages) == 10
+# The old Simplified Chinese URL mirrors the default page for existing links.
+alias = "README.zh-CN.md"
+assert {"README.md", "README.en.md", alias} <= pages, pages
+assert pathlib.Path(alias).read_bytes() == pathlib.Path("README.md").read_bytes(), alias
+pages.remove(alias)
+assert len(pages) == 10, pages
 for page in pages:
     body = pathlib.Path(page).read_text(encoding="utf-8")
-    assert set(re.findall('href="(.*?)"', body)) == pages - {page}
+    assert set(re.findall('href="(.*?)"', body)) == pages - {page}, page
     assert body.count("<strong>") == 1
     for target in re.findall(r"\]\((.*?)\)", body):
         assert target.startswith("https://") or target in files, target
