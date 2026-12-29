@@ -54,7 +54,7 @@ async function client(t, relay = false, locale = "zh-CN", nativeFollow = false) 
         if (channel !== "light" || op !== (relay ? "write" : "advertise"))
           throw Error("Output crossed to handheld or wrong transport");
         window.sent.push(Wire.parse(hex));
-        if (!window.hold) emit({ type: "published" });
+        if (!window.hold) emit({ type: "published", publication: body.publication });
       }
     };
     if (relay)
@@ -769,4 +769,34 @@ test("iOS hands the route to the app and never sends buffered input twice", asyn
   await ui.click("follow");
   assert.deepEqual(await ui.packets(), []);
   assert.deepEqual(await ui.page.evaluate(() => requests.map((r) => r.op)), ["resume", "stop"]);
+});
+
+test("iOS relay expiry rejects only its own request and keeps following", async (t) => {
+  const ui = await client(t, true, "en-US", true);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("lights");
+  await ui.hold();
+  await ui.click("direct-on");
+  await ui.sent(3);
+  await ui.click("direct-off");
+  const expire = await ui.page.evaluate(() => {
+    const publication = requests.filter((r) => r.op === "write").at(-1).publication;
+    lumaEvent({ type: "deliveryExpired", publication });
+    return publication;
+  });
+  assert.ok(expire);
+  await ui.sent(4);
+  await ui.click("direct-on");
+  await ui.page.evaluate((publication) => {
+    lumaEvent({ type: "published", publication });
+    lumaEvent({ type: "deliveryExpired", publication });
+  }, expire);
+  assert.equal((await ui.packets()).length, 4);
+  await ui.page.evaluate(() => {
+    const publication = requests.filter((r) => r.op === "write").at(-1).publication;
+    lumaEvent({ type: "published", publication });
+  });
+  await ui.sent(5);
+  assert.equal(await ui.page.evaluate(() => requests.some((r) => ["stop", "close"].includes(r.op))), false);
 });

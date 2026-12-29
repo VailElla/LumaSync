@@ -81,6 +81,10 @@ final class MobileSession {
       following = true
       save()
     case "stop": stop()
+    case "cancel":
+      if let publication = body["publication"] as? String {
+        engine.call("cancel", publication)
+      }
     default:
       let radio = body["channel"] as? String == "panel" ? panel : output
       radio.handle(body)
@@ -88,7 +92,8 @@ final class MobileSession {
   }
 
   func resume() {
-    guard following, panel.isReady, let route = engine.route else { return }
+    guard following, panel.isReady, output.isReady || output.isRelay,
+          let route = engine.route else { return }
     if output.isReady { restoring = false }
     controller?.emit(["type": "resumed", "route": route,
                       "panelConnection": panel.generation, "connection": output.generation])
@@ -101,8 +106,8 @@ final class MobileSession {
       following = false
       if restoring {
         restoring = false
-        if reason != "disconnectInput" { panel.close() }
-        if reason != "disconnectOutput" { output.close() }
+        if reason != "disconnectInput" { panel.closeRestoredLink() }
+        if reason != "disconnectOutput" { output.closeRestoredLink() }
       } else {
         output.stopRetry()
       }
@@ -121,8 +126,8 @@ final class MobileSession {
     controller?.emit(["type": "interrupted", "connection": output.generation])
   }
 
-  func manual(_ bytes: Data, relay: Bool, scope: String, replies: Bool, expiry: Double) {
-    engine.call("manual", Array(bytes), relay, scope, replies, expiry)
+  func manual(_ bytes: Data, relay: Bool, scope: String, replies: Bool, expiry: Double, publication: String) {
+    engine.call("manual", Array(bytes), relay, scope, replies, expiry, publication)
     output.drain()
   }
 
@@ -134,6 +139,7 @@ final class MobileSession {
   }
 
   var busy: Bool { engine.busy }
+  func discardUnsent() { engine.call("discardUnsent") }
   func written() -> Bool {
     defer { reportReceipt() }
     return engine.call("written")?.toBool() == true

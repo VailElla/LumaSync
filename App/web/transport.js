@@ -200,8 +200,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.pending?.fail(Error("Disconnected"));
         return;
       }
-      if (e.type === "published") {
-        if (this.direct) this.pending?.accept();
+      if (e.type === "published" || e.type === "deliveryExpired") {
+        if (!this.direct || !this.pending) return;
+        if (window.lumaNativeFollow && e.publication !== this.pending.publication) return;
+        if (e.type === "deliveryExpired") this.pending.fail(Error("Delivery expired"));
+        else this.pending.accept();
         return;
       }
       if (e.type === "ready") {
@@ -311,15 +314,23 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           callback(value);
           resume(callback === resolve);
         };
+        // An iOS publication can outlive the page or wait behind a reconnect.
+        const publication = window.lumaNativeFollow
+          ? crypto.getRandomValues(new Uint32Array(4)).join("-") : undefined;
         const tx = (this.pending = {
+          publication,
           done,
           fail: (error) => finish(reject, error),
           accept: () => finish(resolve),
           source,
-          cancel,
+          cancel: publication ? () => {
+            this.post({ op: "cancel", publication });
+            tx.fail(Error("Connection changed"));
+          } : cancel,
         });
         const timer = setTimeout(
-          () => this.event({ type: "error", text: "Advertising timed out" }),
+          () => publication ? tx.fail(Error("Advertising timed out"))
+                            : this.event({ type: "error", text: "Advertising timed out" }),
           9000,
         );
         if (this.native) {
@@ -328,6 +339,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               op: viaRelay ? "write" : "advertise",
               hex: hex(packet),
               expiresAt: guard.expiresAt,
+              ...(publication ? { publication } : {}),
             });
           } catch (error) {
             tx.fail(error);

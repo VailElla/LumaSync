@@ -32,6 +32,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var retries = RelayRetries()
   private var retry: DispatchWorkItem?
   private var writeTicket = 0
+  private var publication = ""
   private var bridge = false
   private var scope = "include"
   var isReady: Bool { ready }
@@ -94,14 +95,18 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
   }
 
+  func closeRestoredLink() {
+    close()
+    emit(["type": "closed"])
+  }
+
   func stopRetry() {
     retry?.cancel()
     retry = nil
     if reconnecting || restoring != nil {
       reconnecting = false
       restoring = nil
-      close()
-      emit(["type": "closed"])
+      closeRestoredLink()
     }
   }
 
@@ -147,10 +152,20 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     let mode: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
     guard mode == .withResponse || selected.canSendWriteWithoutResponse,
           let job = session.next() else { return }
+    publication = job["publication"] as? String ?? ""
+    guard let expires = job["expires"] as? Double,
+          expires > Date().timeIntervalSince1970 * 1000 else {
+      // Expiration belongs to one request. A newer dial event can still be live.
+      session.discardUnsent()
+      if !relay { return fail("Delivery expired") }
+      if !publication.isEmpty { emit(["type": "deliveryExpired", "publication": publication]) }
+      DispatchQueue.main.async { [weak self] in self?.drain() }
+      return
+    }
     guard let bytes = job["bytes"] as? [UInt8], (1...20).contains(bytes.count),
-          bytes.count <= selected.maximumWriteValueLength(for: mode),
-          let expires = job["expires"] as? Double,
-          expires > Date().timeIntervalSince1970 * 1000 else { return fail("Delivery expired") }
+          bytes.count <= selected.maximumWriteValueLength(for: mode) else {
+      return fail("Invalid GATT write")
+    }
     waitingForAck = mode == .withResponse
     writeTicket += 1
     let ticket = writeTicket
@@ -312,7 +327,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     #endif
     case "write":
       #if os(iOS)
-      let mayQueue = reconnecting && relay && session.following
+      let mayQueue = (reconnecting || restoring != nil) && relay && session.following
       #else
       let mayQueue = false
       #endif
@@ -333,7 +348,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       #if os(iOS)
       if relay || bridge || inspecting {
         let expiry = (body["expiresAt"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 * 1000 + 3000
-        session.manual(bytes, relay: relay, scope: scope, replies: notifyID != nil, expiry: expiry)
+        session.manual(bytes, relay: relay, scope: scope, replies: notifyID != nil,
+                       expiry: expiry, publication: body["publication"] as? String ?? "")
         if mayQueue { wake() }
         return
       }
@@ -511,7 +527,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     #if os(iOS)
     if error != nil && relay && session.following { return reconnect() }
     if error == nil && ready && (relay || bridge || inspecting) {
-      if session.written() { emit(["type": "published"]) }
+      if session.written() { emit(["type": "published", "publication": publication]) }
       return drain()
     }
     #endif

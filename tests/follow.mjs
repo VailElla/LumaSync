@@ -75,6 +75,25 @@ test("manual relay writes share sequence but never accept a dial receipt", () =>
   assert.equal(f.next(6), undefined);
 });
 
+test("an expired or revoked manual relay write cannot discard a newer off", () => {
+  for (const cancel of [false, true]) {
+    const f = new Follow();
+    f.bind(direct);
+    f.panel(temp, 1);
+    const packet = f.next(2).bytes;
+    f.lost();
+    f.manual(packet, true, null, false, 8003, "old");
+    f.panel(off, 7900);
+    if (cancel) f.cancel("old");
+    else assert.deepEqual(f.next(8003), { expired: true, publication: "old" });
+    const fresh = f.next(cancel ? 7901 : 8004);
+    assert.equal(fresh.bytes[14], 66);
+    assert.equal(fresh.bytes[8], 0);
+    assert.equal(f.written(), false);
+    assert.equal(f.next(8005), undefined);
+  }
+});
+
 test("bridge writes use the chosen scope and wait for both GATT and controller ACKs", () => {
   for (const scope of ["include", "exclude"]) {
     const f = new Follow();

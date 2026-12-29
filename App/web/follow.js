@@ -68,17 +68,23 @@ globalThis.Follow = class {
     }
     return values.length > 0;
   }
-  manual(bytes, direct, scope, replies, expires) {
+  manual(bytes, direct, scope, replies, expires, publication) {
     if (!direct && bytes[1] === 177)
       this.jobs = this.jobs.filter((item) => item.manual);
-    this.jobs.push({ bytes, direct, scope, replies, expires, manual: true });
+    this.jobs.push({ bytes, direct, scope, replies, expires, publication, manual: true });
+  }
+  cancel(publication) {
+    if (publication) this.jobs = this.jobs.filter((item) => item.publication !== publication);
+  }
+  discardUnsent() {
+    this.flight = null;
   }
   next(now = Date.now()) {
     if (this.flight) return;
     while (this.jobs.length) {
       const job = this.jobs.shift();
       if (job.expires <= now) {
-        if (job.manual) return { expired: true };
+        if (job.manual) return { expired: true, publication: job.publication };
         continue;
       }
       let bytes = job.bytes;
@@ -94,7 +100,7 @@ globalThis.Follow = class {
       const stream = job.replies && !direct
         ? new Wire.ResponseStream(new Wire.SerialBridgeV1(job.scope)) : null;
       this.flight = { manual: job.manual, direct, stream, cmd: bytes[1], value: job.value };
-      return { bytes, expires: job.expires, seq: this.seq };
+      return { bytes, expires: job.expires, seq: this.seq, publication: job.publication };
     }
   }
   // GATT completion and a bridge response may arrive in either order.
