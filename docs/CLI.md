@@ -23,7 +23,7 @@ In **Devices** on Windows or Android, choose **Pair at power-on**. For an Apple 
 
 1. Select a lamp group if needed. Leave only the intended lamp powered, switch it off and on, then tap **Pair** immediately.
 2. Try 5% brightness, or try 10% if the lamp was already dim. Only save a group after observing a real brightness change. If nothing changes, retry during power-on and check support for [these packets](specs/BLE-TRANSPORT-SPEC.md#white-light-packets).
-3. Release a slider to send its value. **Send brightness & temperature** sends both values, for example after loading a saved scene. Power uses separate commands. A dim level of zero does not send a power-off command.
+3. Drag a slider for live changes. Releasing it commits the final value. **Send brightness & temperature** sends both values, for example after loading a saved scene. Power uses separate commands. A dim level of zero does not send a power-off command.
 4. To use a dial, open **Link a handheld controller**, connect a compatible handheld, select its **input** group and choose **Start following**. Choose **Stop following** to stop. The lamp group is independent of the handheld group.
 
 The transmitter ID and verified groups stay in local app or browser storage. Use the same device and browser profile again. Erasing site data loses the pairing information. Forgetting a group only clears the local saved association.
