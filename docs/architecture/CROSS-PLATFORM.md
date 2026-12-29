@@ -83,6 +83,8 @@ Use a current stable Rust toolchain (1.89 or later), Python 3.10+, Node 22 for b
 ```sh
 rustup target add wasm32-unknown-unknown
 rustup component add rust-docs
+# In a Python virtual environment on macOS or when packaging Windows
+python3 -m pip install -r scripts/requirements-icons.txt
 python3 scripts/assets.py
 cargo test --manifest-path rust/Cargo.toml --locked
 node --test tests/web.mjs
@@ -96,6 +98,18 @@ python3 scripts/check.py
 The optional browser tests use Playwright Core 1.66.1 (Apache-2.0, no runtime dependencies) as a test-only driver. The driver is excluded from app packages. Only the native radio interface is substituted. The browser uses the packaged HTML, event handlers and Rust module.
 
 The asset step generates `App/web/engine.js` and `App/web/legal.js`. On macOS this step also generates the Xcode app icon catalog in `App/apple/Generated/Assets.xcassets`. Repeat after changing the Rust library, artwork or license notices. Generated files stay local. The build checks the Cargo license allowlist and bundles attribution. The locked dependencies are available under MIT or Apache-2.0 terms, with the Unicode data notice included. No third-party app framework is required.
+
+### Artwork
+
+[Compare the platform icons and offline screens](../visual-review.png). This review image uses simulator data and contains no device identifiers. Updating the sheet requires reviewing it and its digest in `scripts/check.py`.
+
+[The app mark](../../App/web/lumasync.svg) supplies the offline header, tab icon and native exports. The two ribbons describe opposite directions of travel around one point of light. Their shape and the central gap also identify the app in a monochrome launcher. [The two fixtures](../../App/web/fixtures.svg) share that point on the connection screen. The stage stays dark under both system appearances.
+
+The export tools are build-only dependencies. The resvg-py renderer (MIT) and Pillow (MIT-CMU) do not ship in the app or the Rust and Swift packages. Use Python 3.10 or later. Keep the artwork self-contained, without external images, fonts or scripts.
+
+- Run `python3 scripts/icon.py --android` after editing the mark. The committed foreground, monochrome and status-bar drawables use the same paths. The 108 dp adaptive canvas leaves extra room around the launcher mask. The notification uses a tighter 24 dp viewport. `python3 scripts/check.py` checks the generated drawables.
+- On macOS, `python3 scripts/assets.py` exports the ten Mac frames and three 1024 px iOS/iPadOS variants. The standard image is opaque. The dark image sits on the system background and the tinted image is grayscale.
+- Windows packaging embeds individual 16–256 px images for fractional display scaling. Run `python3 tests/artwork.py` with the icon tools installed to check the exports and save a light/dark comparison to `.build/visual/icons.png`.
 
 ### Windows x64
 

@@ -1,12 +1,20 @@
 :root {
   color-scheme: dark;
-  --bg: #101216;
-  --card: #191d22;
-  --edge: #30353d;
-  --soft: #242932;
-  --muted: #a4aeba;
-  --text: #f5f6f9;
-  --accent: #c1f582;
+  --bg: #0d1320;
+  --rail: #101928;
+  --card: #151f30;
+  --edge: #2a3a50;
+  --soft: #1e2d42;
+  --hover: #2e4059;
+  --input: #0f1827;
+  --muted: #a3b3c8;
+  --body: #c4d3e5;
+  --text: #f3f8ff;
+  --accent: #58ebdc;
+  --accent-ink: #062934;
+  --accent-hover: #91fff1;
+  --selected: #12363e;
+  --outline: #339897;
   --danger: #ffafa0;
   font:
     15px/1.5 -apple-system,
@@ -16,6 +24,27 @@
     sans-serif;
   background: var(--bg);
   color: var(--text);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f4f7fb;
+    --rail: #ffffff;
+    --card: #ffffff;
+    --edge: #d7e0ea;
+    --soft: #e8eff6;
+    --hover: #d9e6ef;
+    --input: #f5f8fc;
+    --muted: #52637b;
+    --body: #3d526c;
+    --text: #102339;
+    --accent: #006c77;
+    --accent-ink: #fff;
+    --accent-hover: #00515d;
+    --selected: #d9f5f2;
+    --outline: #269790;
+    --danger: #b63829;
+  }
 }
 * {
   box-sizing: border-box;
@@ -38,7 +67,7 @@ body {
   text-size-adjust: 100%;
 }
 aside {
-  background: #15181d;
+  background: var(--rail);
   border-right: 1px solid var(--edge);
   min-height: 0;
   overflow-y: auto;
@@ -51,37 +80,11 @@ aside {
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   font-size: 21px;
-  letter-spacing: -0.8px;
+  letter-spacing: -0.6px;
   font-weight: 700;
-  margin: 0 10px 38px;
-}
-.mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  display: inline-block;
-  background: var(--accent);
-  position: relative;
-  transform: rotate(-8deg);
-}
-.mark:before,
-.mark:after {
-  content: "";
-  position: absolute;
-  background: #182219;
-  width: 5px;
-  height: 16px;
-  left: 8px;
-  top: 6px;
-  border-radius: 4px;
-  transform: skew(-18deg);
-}
-.mark:after {
-  height: 9px;
-  left: 15px;
-  top: 13px;
+  margin: 0 8px 38px;
 }
 nav {
   display: grid;
@@ -114,7 +117,7 @@ button {
   min-height: 46px;
 }
 button:hover {
-  background: #363e49;
+  background: var(--hover);
 }
 button:active {
   transform: translateY(1px);
@@ -125,11 +128,11 @@ button:disabled {
 }
 button.primary {
   background: var(--accent);
-  color: #1c2913;
+  color: var(--accent-ink);
   border-color: transparent;
 }
 button.primary:hover {
-  background: #d6ffa4;
+  background: var(--accent-hover);
 }
 button.danger {
   color: var(--danger);
@@ -145,9 +148,9 @@ button.flat {
   color: var(--muted);
 }
 button.active {
-  background: #2c3829;
+  background: var(--selected);
   color: var(--accent);
-  border-color: #475d3e;
+  border-color: var(--outline);
 }
 nav button {
   display: flex;
@@ -166,7 +169,7 @@ svg {
   flex-shrink: 0;
   stroke: currentColor;
   fill: none;
-  stroke-width: 1.65;
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -234,8 +237,8 @@ h3 {
   display: flex;
   align-items: center;
   gap: 9px;
-  background: #1a1e24;
-  color: #c4cdd6;
+  background: var(--card);
+  color: var(--body);
   border-color: var(--edge);
   font-size: 13px;
   border-radius: 99px;
@@ -288,7 +291,7 @@ h3 {
 input,
 select,
 textarea {
-  background: #12151a;
+  background: var(--input);
   width: 100%;
 }
 input[type="range"] {
@@ -308,7 +311,7 @@ input[type="checkbox"] {
   height: 24px;
   flex: none;
   border-radius: 18px;
-  background: #404854;
+  background: #737f90;
   border: 0;
   margin: 0;
   position: relative;
@@ -329,14 +332,14 @@ input:checked[type="checkbox"] {
 }
 input:checked[type="checkbox"]:before {
   transform: translateX(18px);
-  background: #192618;
+  background: var(--accent-ink);
 }
 label {
   display: flex;
   gap: 10px;
   justify-content: space-between;
   align-items: center;
-  color: #dce2e9;
+  color: var(--body);
   font-size: 14px;
 }
 label.field {
@@ -376,11 +379,8 @@ label.field {
 }
 .note {
   font-size: 14px;
-  color: #bec8d3;
+  color: var(--body);
   max-width: 74ch;
-}
-.warning {
-  color: #ffce8c;
 }
 output {
   font-variant-numeric: tabular-nums;
@@ -407,7 +407,7 @@ output {
 }
 details summary {
   cursor: pointer;
-  color: #e6edf5;
+  color: var(--body);
   font-weight: 600;
   padding: 5px 0;
 }
@@ -444,8 +444,8 @@ a {
   transform: translateX(-50%);
   bottom: 30px;
   z-index: 4;
-  background: #e5ebf1;
-  color: #17191d;
+  background: var(--text);
+  color: var(--bg);
   border-radius: 14px;
   padding: 12px 18px;
   width: max-content;
@@ -456,7 +456,7 @@ a {
 dialog {
   background: var(--card);
   color: var(--text);
-  border: 1px solid #4c545f;
+  border: 1px solid var(--edge);
   border-radius: 18px;
   padding: 28px;
   width: min(430px, 90vw);
@@ -472,7 +472,7 @@ dialog::backdrop {
   min-width: 108px;
 }
 :focus-visible {
-  outline: 2px solid #aed6ff;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 [hidden] {
@@ -480,13 +480,13 @@ dialog::backdrop {
 }
 /* Light discovery and handheld setup */
 #connection.confirmed {
-  color: #b8f994;
-  background: #19271e;
-  border-color: #385538;
+  color: #8dfcca;
+  background: #14312e;
+  border-color: #286858;
 }
 #connection.confirmed:before {
-  background: #98ff91;
-  box-shadow: 0 0 10px #96ff9580;
+  background: #4bf8a7;
+  box-shadow: 0 0 10px #54fba780;
 }
 main,
 .stack,
@@ -532,9 +532,16 @@ button.wide {
   align-items: center;
   overflow: hidden;
   isolation: isolate;
+  /* A continuous dark stage keeps both beams legible in either appearance. */
+  --accent: #63efdf;
+  --accent-ink: #062533;
+  --accent-hover: #93fff1;
+  color: #f3fbff;
   background:
-    radial-gradient(ellipse 90% 160% at 90% 2%, #2e382b, transparent), #191e20;
-  border: 1px solid #364038;
+    radial-gradient(ellipse 45% 120% at 73% 30%, #15475688, transparent),
+    radial-gradient(ellipse 50% 120% at 100% 100%, #20488985, transparent),
+    linear-gradient(116deg, #101c32, #101d36);
+  border: 1px solid #2b455e;
   border-radius: 24px;
 }
 .intro {
@@ -551,7 +558,8 @@ button.wide {
 }
 .intro .note {
   margin-top: 13px;
-  color: #bbc8c0;
+  color: #c6daeb;
+  text-wrap: balance;
   font-size: 15px;
   line-height: 1.65;
 }
@@ -560,76 +568,19 @@ button.wide {
 }
 .intro .note:last-child {
   font-size: 13px;
-  color: #a9b8b0;
+  color: #b4cade;
   text-align: center;
   margin-top: 12px;
 }
 .fixture {
-  position: relative;
-  z-index: -1;
+  background: url("fixtures.svg") center / contain no-repeat content-box;
+  padding: clamp(10px, 1.2vw, 20px) 0 6px;
   grid-area: 1/2;
   width: 100%;
   height: 100%;
   min-height: 255px;
-}
-.lamp,
-.beam {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-}
-.lamp {
-  top: 24%;
-  width: 146px;
-  height: 38px;
-  background: linear-gradient(
-    90deg,
-    #404c47,
-    #65716a 4%,
-    #2e3635 26%,
-    #202625 80%,
-    #3a4541
-  );
-  border-radius: 15px 15px 8px 8px;
-  border: 1px solid #859486;
-  box-shadow: 0 -7px 24px #0c100d80;
-}
-.lamp:before {
-  content: "";
-  position: absolute;
-  left: 36%;
-  bottom: 100%;
-  width: 28%;
-  height: 20px;
-  border-radius: 10px 10px 0 0;
-  background: linear-gradient(90deg, #535f56, #2a322d);
-  border: 1px solid #7a887b;
-}
-.lamp:after {
-  content: "";
-  position: absolute;
-  left: 3%;
-  width: 94%;
-  bottom: -3px;
-  height: 7px;
-  background: #f3ffd7;
-  border-radius: 4px;
-  box-shadow:
-    0 2px 10px #e3ff9e,
-    0 5px 26px #c8ff76;
-}
-.beam {
-  top: calc(24% + 38px);
-  height: 67%;
-  width: 310px;
-  clip-path: polygon(28% 0, 72% 0, 100% 100%, 0 100%);
-  background: radial-gradient(
-    ellipse at 50% -65%,
-    #faffdcbf,
-    #dcff984f 48%,
-    #cfff8521 67%,
-    transparent 78%
-  );
+  margin: auto;
+  max-height: 310px;
 }
 .intro-grid .card {
   display: flex;
@@ -674,7 +625,7 @@ button.wide {
   display: block;
   font-weight: 400;
   margin-top: 3px;
-  color: #b4beca;
+  color: var(--body);
 }
 .option + .option {
   margin-top: 9px;
@@ -685,12 +636,12 @@ button.wide {
 }
 .draft {
   padding: 14px 17px;
-  border: 1px solid #3e4949;
-  background: #1e2829;
+  border: 1px solid var(--outline);
+  background: var(--selected);
   border-radius: 16px;
 }
 .draft svg {
-  color: #9cdddc;
+  color: var(--accent);
 }
 .draft button {
   flex-shrink: 0;
@@ -727,12 +678,34 @@ button.wide {
   padding: 13px 15px;
   border-radius: 13px;
   line-height: 1.6;
-  background: #282a2d;
+  background: #322b25;
   color: #ffdaab;
 }
 #feedback {
   color: #c8e5f1;
   background: #1d282f;
+}
+@media (prefers-color-scheme: light) {
+  #connection.confirmed {
+    color: #12674b;
+    background: #def6ec;
+    border-color: #99d9c3;
+  }
+  #connection.confirmed:before {
+    background: #00815c;
+    box-shadow: none;
+  }
+  #connection.waiting:before {
+    background: #a76000;
+  }
+  .warning {
+    color: #7f3d0e;
+    background: #fff0da;
+  }
+  #feedback {
+    color: #174f72;
+    background: #deeffb;
+  }
 }
 #panel-value {
   font-size: 16px;
@@ -757,7 +730,7 @@ details {
   border-top: none;
 }
 details summary {
-  color: #cbd3db;
+  color: var(--body);
   font-size: 14px;
   min-height: 44px;
   line-height: 24px;
@@ -864,7 +837,8 @@ label:has(input[type="checkbox"]) {
   .hero {
     grid-template-columns: auto;
     background:
-      radial-gradient(ellipse 75% 90% at 50% 0%, #384632, transparent), #191e20;
+      radial-gradient(ellipse 90% 75% at 50% 0%, #1a485e, transparent),
+      linear-gradient(130deg, #111b30, #122542);
     border-radius: 21px;
   }
   .intro {
@@ -886,21 +860,7 @@ label:has(input[type="checkbox"]) {
   .fixture {
     grid-area: 1/1;
     min-height: 112px;
-  }
-  .lamp {
-    width: 104px;
-    height: 27px;
-    top: 28px;
-    border-radius: 10px 10px 5px 5px;
-  }
-  .lamp:before {
-    height: 12px;
-    border-radius: 6px 6px 0 0;
-  }
-  .beam {
-    width: 226px;
-    top: 55px;
-    height: 82px;
+    padding: 10px 0 0;
   }
   #panel,
   .grid {
@@ -1015,12 +975,6 @@ dialog {
   .fixture {
     min-height: 236px;
   }
-  .lamp {
-    width: 122px;
-  }
-  .beam {
-    width: 266px;
-  }
 }
 @media (max-width: 950px) {
   body {
@@ -1055,6 +1009,15 @@ dialog {
     padding: 6px 1px;
     gap: 4px;
     min-height: 56px;
+  }
+  .eyebrow::before {
+    content: "";
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    background: url("lumasync.svg") center / contain no-repeat;
+    vertical-align: -4px;
   }
   .brand,
   .foot {
@@ -1153,12 +1116,6 @@ dialog {
   .fixture {
     min-height: 113px;
   }
-  .lamp {
-    width: 104px;
-  }
-  .beam {
-    width: 225px;
-  }
 }
 @media (max-width: 380px), (max-height: 710px) and (orientation: portrait) {
   main {
@@ -1175,15 +1132,6 @@ dialog {
   }
   .fixture {
     min-height: 96px;
-  }
-  .lamp {
-    top: 23px;
-    width: 94px;
-  }
-  .beam {
-    top: 49px;
-    width: 204px;
-    height: 68px;
   }
   .intro {
     padding: 0 15px 16px;
@@ -1289,19 +1237,6 @@ dialog {
   .fixture {
     grid-area: 1/2;
     min-height: 142px;
-  }
-  .lamp {
-    width: 82px;
-    height: 23px;
-    top: 25%;
-  }
-  .lamp:before {
-    height: 11px;
-  }
-  .beam {
-    top: calc(25% + 23px);
-    height: 68%;
-    width: 175px;
   }
   .home-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));

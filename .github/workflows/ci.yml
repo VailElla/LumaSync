@@ -40,6 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup target add wasm32-unknown-unknown
       - run: rustup component add rust-docs
+      - run: python -m pip install --only-binary=Pillow,resvg-py -r scripts/requirements-icons.txt
       - run: python scripts/desktop.py windows
       - run: python tests/cli.py .build/windows/LumaSync.exe
       - uses: actions/upload-artifact@v7

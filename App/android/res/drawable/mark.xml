@@ -1,6 +1,58 @@
+<!-- Generated from App/web/lumasync.svg by scripts/icon.py. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.8" android:scaleY="0.8">
-        <path android:fillColor="#171D20" android:pathData="M44,27H61L46,81H29ZM64,48H81L72,81H55Z"/>
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1560" android:viewportHeight="1560">
+    <group android:translateX="280" android:translateY="280">
+        <path android:pathData="M807 184Q827 184 813 198L679 332Q667 344 650 344H440C359 344 313 423 355 482Q363 493 353 503L254 602Q244 612 234 601C115 456 194 184 440 184Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="664" android:startY="165"
+                    android:endX="261" android:endY="599">
+                    <item android:offset="0" android:color="#ffb7fff2"/>
+                    <item android:offset=".48" android:color="#ff36f8d3"/>
+                    <item android:offset="1" android:color="#ff07bade"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M193 816Q173 816 187 802L321 668Q333 656 350 656H560C641 656 687 577 645 518Q637 507 647 497L746 398Q756 388 766 399C885 544 806 816 560 816Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="727" android:startY="391"
+                    android:endX="367" android:endY="845">
+                    <item android:offset="0" android:color="#ff75fff7"/>
+                    <item android:offset=".48" android:color="#ff20c4ff"/>
+                    <item android:offset="1" android:color="#ff377bff"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M491 406Q500 381 509 406C525 453 547 475 594 491Q619 500 594 509C547 525 525 547 509 594Q500 619 491 594C475 547 453 525 406 509Q381 500 406 491C453 475 475 453 491 406Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="510" android:startY="421"
+                    android:endX="527" android:endY="612">
+                    <item android:offset="0" android:color="#ffffffff"/>
+                    <item android:offset=".47" android:color="#ffdbffff"/>
+                    <item android:offset="1" android:color="#ff75fff7"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M807 184Q827 184 813 198L679 332Q667 344 650 344H440C359 344 313 423 355 482C254 386 321 184 510 184Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="344" android:startY="490"
+                    android:endX="520" android:endY="206">
+                    <item android:offset="0" android:color="#910a4972"/>
+                    <item android:offset=".55" android:color="#12112653"/>
+                    <item android:offset="1" android:color="#1affffff"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M193 816Q173 816 187 802L321 668Q333 656 350 656H560C641 656 687 577 645 518C746 614 679 816 490 816Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="656" android:startY="510"
+                    android:endX="480" android:endY="794">
+                    <item android:offset="0" android:color="#7812215a"/>
+                    <item android:offset=".55" android:color="#170a164e"/>
+                    <item android:offset="1" android:color="#14ffffff"/>
+                </gradient>
+            </aapt:attr>
+        </path>
     </group>
 </vector>

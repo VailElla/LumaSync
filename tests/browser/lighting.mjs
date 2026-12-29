@@ -589,3 +589,30 @@ test("loading another output's scene discards the previous slider queue", async 
   await ui.emit("light", "F0B1");
   assert.equal((await ui.writes()).length, 2);
 });
+
+test("offline art resolves in wide and compact layouts under both appearances", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
+  await page.locator(".fixture").waitFor();
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const style = await page.evaluate(async () => {
+        const brand = document.querySelector(".brand img");
+        const fixture = getComputedStyle(document.querySelector(".fixture"));
+        const lights = new Image();
+        lights.src = fixture.backgroundImage.match(/^url\("(.+)"\)$/)[1];
+        await Promise.all([brand.decode(), lights.decode()]);
+        return {
+          scheme: getComputedStyle(document.documentElement).colorScheme,
+          favicon: document.querySelector('link[rel="icon"]').href === brand.src,
+          illustration: lights.naturalWidth > lights.naturalHeight,
+          overflow: document.querySelector("main").scrollWidth > document.querySelector("main").clientWidth,
+        };
+      });
+      assert.deepEqual(style, { scheme: colorScheme, favicon: true, illustration: true, overflow: false });
+    }
+  }
+});

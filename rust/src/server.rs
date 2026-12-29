@@ -48,10 +48,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     Some(match path {
         "/" | "/index.html" => ("text/html; charset=utf-8", &DESKTOP.0),
         "/client.js" => (js, &DESKTOP.1),
-        "/favicon.ico" => (
-            "image/svg+xml",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108"><rect width="108" height="108" rx="24" fill="#c1f582"/><path fill="#171d20" d="M44 27h17L46 81H29zM64 48h17l-9 33H55z"/></svg>"##,
-        ),
+        "/favicon.ico" | "/lumasync.svg" => ("image/svg+xml", file!("lumasync.svg")),
+        "/fixtures.svg" => ("image/svg+xml", file!("fixtures.svg")),
         "/style.css" => ("text/css; charset=utf-8", file!("style.css")),
         "/engine.js" => (js, file!("engine.js")),
         "/core.js" => (js, file!("core.js")),

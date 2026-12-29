@@ -31,7 +31,6 @@ struct StudioApp: App {
   var body: some Scene {
     WindowGroup {
       StudioView()
-        .preferredColorScheme(.dark)
         #if os(iOS)
         // The page owns all four safe areas, including the landscape sensor housing.
         .ignoresSafeArea(.container)
@@ -109,7 +108,11 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     web.scrollView.contentInsetAdjustmentBehavior = .never
     web.scrollView.bounces = false
     web.isOpaque = false
-    web.backgroundColor = UIColor(red: 16.0/255, green: 18.0/255, blue: 22.0/255, alpha: 1)
+    web.backgroundColor = UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 13/255, green: 19/255, blue: 32/255, alpha: 1)
+        : UIColor(red: 244/255, green: 247/255, blue: 251/255, alpha: 1)
+    }
     #endif
     web.navigationDelegate = self
     web.uiDelegate = self
