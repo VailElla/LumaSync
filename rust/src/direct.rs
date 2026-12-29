@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! White-light advertisements. The mobile service UUID list is a different,
-//! observation-only format. This module does not own a Bluetooth radio.
+//! White-light commands and the separate experimental mobile UUID codec.
 use crate::{wire::profile, Result};
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +60,63 @@ pub fn manufacturer(packet: &[u8]) -> Result<&[u8]> {
     } else {
         Err("Expected a white-light advertisement".into())
     }
+}
+
+/// Proposed short-UUID transmitter profile. Only the command tail has been
+/// observed. See the mobile wire evidence in BLE-TRANSPORT-SPEC.md.
+pub fn mobile(packet: &[u8]) -> Result<[u16; 9]> {
+    manufacturer(packet)?;
+    let mut words = [
+        0x004e,
+        0x807f,
+        0,
+        0x0500 | u16::from(packet[8]),
+        0,
+        0,
+        0,
+        0,
+        0,
+    ];
+    for reference in 0x2000..0x3000 {
+        if reference & 255 > 251 {
+            continue;
+        }
+        words[2] = reference;
+        for (i, bytes) in packet[10..].chunks_exact(2).enumerate() {
+            words[4 + i] = u16::from_le_bytes([bytes[0], bytes[1]]) ^ (reference + i as u16);
+        }
+        if distinct(&words) {
+            return Ok(words);
+        }
+    }
+    Err("Cannot represent this command as distinct service UUIDs".into())
+}
+
+fn distinct(words: &[u16; 9]) -> bool {
+    words
+        .iter()
+        .enumerate()
+        .all(|(i, word)| !words[..i].contains(word))
+}
+
+/// Decode only the proposed framing for offline diagnostics. Observing a list
+/// is never a pairing event or an instruction to retransmit.
+pub fn decode_mobile(words: [u16; 9]) -> Result<Vec<u8>> {
+    let reference = words[2];
+    if words[..2] != [0x004e, 0x807f]
+        || reference & 255 > 251
+        || words[3] >> 8 != 5
+        || !distinct(&words)
+    {
+        return Err("Invalid mobile UUID list".into());
+    }
+    let mut body = vec![words[3] as u8];
+    for (i, word) in words[4..].iter().enumerate() {
+        body.extend((word ^ (reference + i as u16)).to_le_bytes());
+    }
+    let packet = profile("E", &body)?;
+    manufacturer(&packet)?;
+    Ok(packet)
 }
 
 /// A panel event carries a full snapshot, even when only one field changed.

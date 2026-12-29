@@ -19,7 +19,7 @@ The native window, browser interface and CLI share the same local studio by defa
 
 ## Pairing and direct white light
 
-In **Devices** on Windows or Android, choose **Pair at power-on**. For an Apple client, open **Settings → Start relay** on a Windows computer with Bluetooth LE peripheral support, then choose **Pair via computer** in the native app. Pair the operating systems if prompted. The computer must stay on with LumaSync running. This Bluetooth link and the following lamp pairing are separate.
+In **Devices**, choose **Pair at power-on**. On iOS and macOS this uses experimental foreground Bluetooth advertising. The [mobile address and pairing fields](specs/BLE-TRANSPORT-SPEC.md#mobile-wire-evidence-and-specification-gap-12-14) are unverified. For an optional relay, open **Settings → Start relay** on a Mac or Windows computer with Bluetooth LE peripheral support, then choose **Pair via computer** on the Apple client. Keep the host window open and pair the operating systems if prompted. Mac uses the experimental format, Windows the manufacturer format. Bluetooth link pairing is separate from lamp pairing.
 
 1. Select a lamp group if needed. Leave only the intended lamp powered, switch it off and on, then tap **Pair** immediately.
 2. Try 5% brightness, or try 10% if the lamp was already dim. Only save a group after observing a real brightness change. If nothing changes, retry during power-on and check support for [these packets](specs/BLE-TRANSPORT-SPEC.md#white-light-packets).

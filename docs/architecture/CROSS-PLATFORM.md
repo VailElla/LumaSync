@@ -8,13 +8,13 @@ This design supersedes the [initial SwiftUI-only plan](SWIFTUI-APP-STRUCTURE.md)
 | --- | --- |
 | `rust/src/domain.rs` | D1 selection, D2 bounds, signed APEX-8 arithmetic, TCM mapping, settings, scenes and steps |
 | `rust/src/wire.rs` | SerialBridgeV1, telemetry, panel events, profile envelopes and development fixtures |
-| `rust/src/direct.rs` | Lamp addressing, white-light commands and changed fields from the handheld |
+| `rust/src/direct.rs` | Lamp addressing, white-light commands, experimental UUID codec and changed fields from the handheld |
 | `rust/src/publisher.rs` | Native Windows advertising and optional encrypted Bluetooth relay |
 | `rust/src/lib.rs` | Synchronous JSON calls on a reusable WebAssembly buffer after asynchronous startup |
 | `rust/src/session.rs` | Desktop file lock, atomic replacement, per-field conflict handling and bridge delivery receipts |
 | `App/web/` | English and Chinese offline views, two-step confirmations, connection guidance, separate light and panel adapters |
 | `App/android/` | Local-only WebView, runtime permissions, GATT and manufacturer advertising |
-| `App/apple/` | WKWebView, CoreBluetooth, macOS USB serial and desktop helper |
+| `App/apple/` | WKWebView, CoreBluetooth central and peripheral roles, macOS relay, USB serial and desktop helper |
 | `rust/src/server.rs` | Windows browser launch and loopback-only UI, fixed assets and same-origin studio API |
 
 Desktop interfaces and [CLI](../CLI.md) read and edit one studio. Each transaction locks a stable sibling file, reads the current state, applies a typed command or a field-level change set and replaces the file atomically. The interface starts disconnected. The CLI lists a physical bridge only when the user shares it. Development devices are listed with `mock devices`. A user can share the current bridge in Devices for explicit `--live` commands. One UI claims the connection, drains a single pending request and records delivery and controller acknowledgement separately. A disconnected session expires. Commands are never replayed automatically after a disconnect.
@@ -29,7 +29,9 @@ Windows and Android expose **Pair at power-on** for the [documented manufacturer
 
 The native [Windows publisher](https://learn.microsoft.com/en-us/uwp/api/windows.devices.bluetooth.advertisement.bluetoothleadvertisementpublisher) and [Android advertiser](https://developer.android.com/reference/android/bluetooth/le/BluetoothLeAdvertiser) receive a company ID and 16 manufacturer bytes separately. A normal transmission lasts about 350 ms after advertising starts. Pairing lasts about 1.2 s. These are repeat windows chosen by the app, not guarantees of delivery. The Windows browser submits complete AD elements to `POST /broadcast` using the same loopback-only origin checks as the studio API. The OS handles the radio, independent of Web Bluetooth. The handheld connection in a browser still needs Web Bluetooth.
 
-[CoreBluetooth advertising](https://developer.apple.com/documentation/corebluetooth/cbperipheralmanager/startadvertising%28_%3A%29) does not expose arbitrary manufacturer data. The native iOS and macOS clients therefore use **Pair via computer** for this format. On a nearby Windows computer, **Settings → Start relay** opts in until the user stops it or exits the application process. Only a Bluetooth LE peripheral-capable adapter can host it. The relay never opens a network port.
+On iOS and macOS **Pair at power-on** uses the [experimental mobile profile](../specs/BLE-TRANSPORT-SPEC.md#experimental-mobile-transmitter-contract). [CoreBluetooth advertising](https://developer.apple.com/documentation/corebluetooth/cbperipheralmanager/startadvertising%28_%3A%29) accepts service UUIDs and a local name. Request nine short service UUIDs in order, with no name. Advertising is best effort. The API does not guarantee on-air ordering or delivery. The phone must stay in the foreground. The observed command fields alone do not verify the proposed pairing and address fields.
+
+**Pair via computer** on Apple clients explicitly selects the encrypted GATT route. A nearby Mac or Windows computer with peripheral support can opt in under **Settings → Start relay**. Keep the host open. A Mac sends the same experimental UUID format as local Apple output. Windows sends the manufacturer format. No network port, automatic fallback or double transmission is involved.
 
 | Relay field | Contract |
 | --- | --- |
@@ -37,9 +39,11 @@ The native [Windows publisher](https://learn.microsoft.com/en-us/uwp/api/windows
 | Write characteristic | `a0788c81-c6fd-4c57-8d63-482fa2f3b913`, encrypted, with response |
 | Initial request | Single byte `00` to establish write access without transmitting a lamp command |
 | Lamp request | Exactly one 20-byte white-light AD element, offset zero |
-| Result | ATT success after the publisher completes. Invalid length or offset returns `0D`, unsupported payload `80` and publication failure `81`. |
+| Result | ATT success after the publisher completes. Invalid length or offset returns `0D`. Windows returns `80` for unsupported payload and `81` for publication failure. Mac uses standard ATT errors for invalid payload, busy and failed publication. |
 
-The Apple client filters discovery by relay service and waits for the handshake response. The Windows relay accepts the documented pairing, power, ordinary brightness and white temperature operations. It serializes publications with the local app. After acquiring the radio it checks that the relay is still enabled, the originating GATT session is active and the request is under four seconds old. Radio requests run on their own thread so that a waiting publication cannot block a release or heartbeat. A successful write confirms the Windows publication, never an optical change. The separate short-UUID observation is not used for transmission.
+The Apple client filters discovery by relay service and waits for the handshake response. The Windows relay accepts the documented pairing, power, ordinary brightness and white temperature operations. It serializes publications with the local app. After acquiring the radio it checks that the relay is still enabled, the originating GATT session is active and the request is under four seconds old. Radio requests run on their own thread so that a waiting publication cannot block a release or heartbeat. A successful write confirms publication, never an optical change.
+
+On Mac, one peripheral manager owns the encrypted write characteristic and the advertising slot across windows. It rejects concurrent writes. For each accepted request the hosting WebView runs the same Rust white-light validation and UUID conversion as local direct output. The manager pauses discovery while advertising the command, then restores discovery before replying. Pairing runs for 1.2 seconds and ordinary commands for 350 ms after startup. A four-second watchdog, stop, host closure or power loss invalidates pending callbacks. The zero-byte-value handshake never sends a lamp command. CoreBluetooth exposes no per-write disconnect callback for this write-only service. A central disappearing after submission cannot recall a command.
 
 Each opt-in creates a fresh owner token. The UI releases the previous token before claiming another. A live command can be dispatched once, to its original owner only. A release or four seconds without a heartbeat invalidates it. It also expires eight seconds after creation, even when the UI continues polling behind a slow write. The UI checks both the active group and connection again after reserving a sequence. The Windows publisher requires a per-write reservation for every UI source, including manual controls, pairing and the handheld. The UI revokes pending reservations on disconnect or a group change. Stopping a binding revokes only that binding's write. The server processes cancellations separately from the radio queue. Before starting the publisher it checks the reservation, sequence, deadline and any corresponding CLI ticket again. These cancellations affect pending writes only. They cannot recall a signal already on air.
 
@@ -68,7 +72,7 @@ Manual packet construction for other profiles is under **Advanced · protocol to
 | A / D | Mesh Proxy GATT, manual and file key import, complete externally authenticated PDUs | No automatic vendor application packet construction, IV sync or Mesh key use until layouts are verified |
 | B | FEE9 GATT and little-endian XMODEM over a supplied body | Enter the complete characteristic UUID |
 | C | A002 GATT, 55 AA and MODBUS framing, separate five-byte body plus legacy XOR | Select the correct write characteristic or enter both legacy UUIDs |
-| E | Guided pairing, power, brightness, white temperature and handheld input on Windows/Android, Apple via an optional Windows relay | No lamp acknowledgements. Mobile UUID lists are observation-only |
+| E | Guided pairing, power, brightness, white temperature and handheld input on Windows/Android, experimental Apple local UUID publication or optional Mac/Windows relay | No lamp acknowledgements. Mobile pairing and address fields are unverified |
 
 [Issue #2](https://github.com/VailElla/LumaSync/issues/2) tracks missing independent captures, range semantics, bridge mappings and vendor envelopes. The development fixtures test framing and interface behavior. Direct lamp changes and end-to-end handheld forwarding still require physical verification.
 

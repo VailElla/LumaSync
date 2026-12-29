@@ -18,7 +18,7 @@
 
 ## 初回接続
 
-電源を入れたときにリモコンとペアリングする照明では、Windows または Android で **Pair at power-on** を選びます。対象の照明だけを点灯し、すぐに **Pair** を押して明るさを 5% に設定します。変化を確認してから保存してください。macOS または iOS では、近くの Windows PC の LumaSync で **Settings → Start relay** を選び、Apple デバイスで **Pair via computer** を押します。使用中は Windows アプリを起動したままにしてください。
+**Pair at power-on** を選び、対象の照明だけを点灯してすぐに **Pair** を押し、明るさを 5% に設定します。変化を確認してから保存してください。iOS と macOS の直接制御は実験的な機能です。アプリを前面に保ってください。中継を使う場合は近くの Mac または Windows PC で **Settings → Start relay**、Apple デバイスで **Pair via computer** を選び、中継側のウインドウを開いたままにします。
 
 保存したグループを開いて調光できます。ダイヤルを使う場合は、LumaFlash でコントローラーに LumaSync 連動版のファームウェアをインストールし、Bluetooth をオンにします。**Link a handheld controller** で接続し、グループを選びます。コントローラーでモデリングライトの明るさを調整し、表示値が変わったら **Start following** を押して、実際の照明の変化を確認してください。
 

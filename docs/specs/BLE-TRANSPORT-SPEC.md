@@ -90,7 +90,7 @@ Two wire encodings have been observed and MUST be treated as distinct, non-inter
    - Company ID `0x004E`, 20-byte AD element containing this 16-byte manufacturer payload: `[7F 6D 3F 65][seq:1][05][uuid:3][grp:1][cmd:1][data:5]`.
    - Commands: pair `0x10`/`0x11` (within power-on pairing window), power `0x41`/`0x42`, dim `0x43` (`0–150%`), CCT `0x46` (step = `(K - 2700) / 38` covering `2700–6500 K`), HSI `0x4A`, FX `0xA0`/`0xB0`, turbo `0xA1`.
    - Pulse strategy: rising edge sends `0x46` + peak `0x43`; falling edge sends `0x43 = 0`.
-2. **Mobile 16-bit Service UUID List Encoding (Read-Only Observation)**:
+2. **Mobile 16-bit Service UUID List Encoding (Observed Subset)**:
    - Observed from a paired mobile client as 9 × 16-bit Service UUIDs starting with `004E`, `807F`.
    - **Verified observations (2026-12-18)**: final dim reading `5%` matched repeated decoded frames; CCT endpoints `6500 K` and `4600 K` decoded to `0x46` steps `100` and `50`, matching `2700 + 38 * step`.
    - **Unverified / Open Items**: intermediate sliding values, arithmetic carry-over edge cases, radiometric light-output verification, and direct transmission from embedded trigger modules (unproven; do not assume support).
@@ -100,6 +100,14 @@ Two wire encodings have been observed and MUST be treated as distinct, non-inter
 The independent 2026-12-18 phone observations used the UUIDs in reported order, each represented as a little-endian word. After the first two UUIDs, word 2 is a reference. For the last three words (indices 6, 7 and 8), XOR the high byte with the reference high byte and the low byte with the reference low byte plus 2, 3 and 4 respectively. Only reference low bytes through 251 are covered. The resulting command/value observations were brightness 5 and white-temperature steps 50 and 100. These are readings of the sender's controls.
 
 The observation did **not** recover words 3–5, a pairing exchange, power commands or a rule for choosing the reference. No evidence identifies a writable lamp GATT service, local-name format or 128-bit lamp service. The manufacturer vectors below describe the available command semantics but cannot establish the mobile addressing layout. Keep any proposed extension explicitly experimental and separate from the observations. A round trip on invented addresses can establish internal consistency only.
+
+#### Experimental mobile transmitter contract
+
+This is a proposed interoperability test profile, distinct from the measured subset above. Use the existing validated white-light element as the common command representation, including on the encrypted relay. Only the final radio adapter selects the air format. Never place a manufacturer element in a UUID or name field.
+
+* Words 0–2 are `004E 807F R`. Word 3 carries the sequence and version as `05ss`. Words 4–8 carry the two address words followed by the three command words from bytes 10–19 of the common element, read little-endian. XOR each with `R + i` for i = 0 through 4. This extends the observed tail pattern to the address as a hypothesis. The sequence/version placement and use of the manufacturer pairing and power bodies are also hypotheses.
+* Pick the first reference starting at `0x2000` with low byte at most 251 and nine distinct words. Stop before `0x3000`. Reject unrepresentable commands. This local choice avoids both unobserved carries and duplicate service UUIDs. A retry of the same element must produce the same list.
+* Publish only a foreground service UUID list. Keep pairing and saved-group confirmation explicit. Never automatically retry via another format or report lamp acknowledgement. Offer the computer route separately for compatibility.
 
 #### White-light packets
 
@@ -118,7 +126,7 @@ The pairing command addresses `FF FF FF FE` and carries the selected three-byte 
 
 Use the ordinary 0–100% range. Zero brightness and power-off are distinct commands. For white light, clamp to 2700–6500 K, subtract 2700 and divide by 38, discarding the remainder. For example, 3200 K gives step 13 and 5600 K gives step 76. The incoming panel value uses hundreds of kelvin, not steps. Keep the panel's source group separate from the lamp group. Translate only changed fields. An off event must not replay brightness or implicitly turn the lamp back on.
 
-The lamp receives advertisements without a GATT connection. Starting an advertisement does not confirm pairing or light output. Require user confirmation of a visible response before saving a tested association. Never infer a lamp from a phone's service-UUID list. The separate mobile encoding above remains observation-only.
+The lamp receives advertisements without a GATT connection. Starting an advertisement does not confirm pairing or light output. Require user confirmation of a visible response before saving a tested association. Never infer a lamp from a phone's service-UUID list. Use only explicit user actions to initiate the experimental mobile output below.
 
 
 ---

@@ -18,7 +18,7 @@ Pilotage de l’éclairage continu pour **Windows · Android · iOS · macOS**
 
 ## Première connexion
 
-Si votre lampe s’associe à une télécommande à l’allumage, choisissez **Pair at power-on** sous Windows ou Android. Allumez uniquement la lampe voulue, touchez aussitôt **Pair**, puis essayez une luminosité de 5 %. Enregistrez la lampe quand vous voyez la différence. Sous macOS ou iOS, ouvrez d’abord LumaSync sur un PC Windows à proximité, choisissez **Settings → Start relay**, puis **Pair via computer** sur l’appareil Apple. Laissez l’application Windows ouverte.
+Choisissez **Pair at power-on**. Allumez uniquement la lampe voulue, touchez aussitôt **Pair**, puis essayez une luminosité de 5 %. Enregistrez après un changement visible. La commande directe sous iOS et macOS est expérimentale et nécessite de garder l’application au premier plan. Pour utiliser un relais, choisissez **Settings → Start relay** sur un Mac ou PC Windows à proximité et **Pair via computer** sur l’appareil Apple. Gardez la fenêtre du relais ouverte.
 
 Ouvrez le groupe enregistré pour régler la lampe. Pour utiliser la molette, installez sur la télécommande le micrologiciel pour LumaSync avec LumaFlash et activez son Bluetooth. Choisissez **Link a handheld controller**, connectez la télécommande et sélectionnez son groupe. Réglez la luminosité de la lampe pilote sur la télécommande. Lorsque la valeur affichée change, touchez **Start following** et vérifiez la lampe.
 
