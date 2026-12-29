@@ -458,3 +458,28 @@ test("Android output recovery clears the pending ACK and requires a fresh status
   assert.match(await ui.control("follow").innerText(), /开始联动/);
   assert.equal((await ui.writes()).length, 3);
 });
+
+test("Settings offers feedback and Star links without replacing the studio", async (t) => {
+  const repo = "https://github.com/VailElla/LumaSync";
+  for (const native of [false, true]) {
+    const page = await browser.newPage({ locale: native ? "zh-CN" : "en-US" });
+    t.after(() => page.close());
+    if (native) {
+      await page.addInitScript(() => {
+        window.AndroidBridge = { postMessage() {} };
+      });
+    }
+    await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
+    await page.locator("nav [data-action=settings]").click();
+    for (const [url, name] of [
+      [repo + "/issues/new", native ? /反馈问题或提建议/ : /Report a problem or suggest an idea/],
+      [repo, /Star/],
+    ]) {
+      const link = page.getByRole("link", { name });
+      assert.ok(await link.isVisible());
+      assert.equal(await link.getAttribute("href"), url);
+      assert.equal(await link.getAttribute("target"), native ? null : "_blank");
+      assert.match(await link.getAttribute("rel"), /\bnoreferrer\b/);
+    }
+  }
+});

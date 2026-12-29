@@ -2008,6 +2008,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           ))
     );
   }
+  function githubLink(path, label) {
+    const target = link.native ? "" : ' target="_blank"';
+    return `<p><a href="https://github.com/VailElla/LumaSync${path}" rel="noreferrer noopener"${target}>${label}</a></p>`;
+  }
   function settings() {
     const s = state.settings;
     return (
@@ -2026,6 +2030,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ) +
       relaySettings() +
       card(
+        title("GitHub") +
+          githubLink("/issues/new", t("Report a problem or suggest an idea", "反馈问题或提建议")) +
+          githubLink("", t("Star LumaSync on GitHub", "去 GitHub 给 LumaSync 点个 Star")),
+      ) +
+      card(
         title(t("About & legal", "关于与法律")) +
           note(
             "LumaSync 0.1.4 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
@@ -2036,11 +2045,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               "独立软件，按原样提供，不附担保。请遵守当地无线电规定及硬件限制。",
             ),
           ) +
-          '<p><a href="https://github.com/VailElla/LumaSync/issues/new" rel="noreferrer" ' +
-          (link.native ? "" : 'target="_blank"') +
-          ">" +
-          t("Report an issue on GitHub", "在 GitHub 反馈问题") +
-          '</a></p><p><a href="mailto:63608800+VailElla@users.noreply.github.com">' +
+          '<p><a href="mailto:63608800+VailElla@users.noreply.github.com">' +
           t("Email the maintainer", "邮件联系维护者") +
           "</a></p>" +
           Object.entries(globalThis.legal || {})
