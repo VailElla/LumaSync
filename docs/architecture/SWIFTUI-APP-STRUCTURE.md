@@ -21,7 +21,7 @@ StrobeTests (Swift Testing / XCTest, hardware-free)
 
 ### Dependency Constraints
 
-- `StrobeCore` has **zero** Apple UI or Bluetooth imports (`Foundation` only) so it compiles and tests on both macOS and Linux CI.
+- `StrobeCore` has **zero** Apple UI or Bluetooth imports (`Foundation` only) so it compiles and tests on a local Mac and in Linux CI.
 - `StrobeBLE` depends on `CoreBluetooth` only behind an injectable `BLECentralTransport` protocol so every adapter is unit-testable with in-memory mocks.
 - **No GPL/AGPL/SSPL packages** permitted in `Package.swift`.
 

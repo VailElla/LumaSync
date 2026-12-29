@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 out="$PWD/.build/darwin"
 project=App/apple/LumaSync.xcodeproj
 python3 scripts/desktop.py darwin
+swiftc App/apple/LampPublisher.swift tests/apple-broadcast.swift -o "$out/apple-broadcast"
+"$out/apple-broadcast"
 cargo rustc --locked --manifest-path rust/Cargo.toml --release --lib --crate-type staticlib
 swiftc -D FOLLOW_SIMULATION -import-objc-header App/apple/Core.h App/apple/Follow.swift \
   tests/FollowSimulation.swift rust/target/release/liblumasync.a -o "$out/follow-test"

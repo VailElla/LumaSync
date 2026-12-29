@@ -121,13 +121,14 @@ The app delegate recreates the two managers using separate restoration identifie
 
 A temporary relay loss triggers an immediate connection to the same peripheral and up to three delayed retries. A fresh selected event can restart attempts. The relay must complete the encrypted handshake again before queued fields can drain. Each retains its original eight-second deadline. Already submitted writes, partial packets and pending commands are never restored from disk. Pause, a group change or disconnecting the session clears pending follow commands and the saved binding.
 
-Install the iOS Rust targets before building. The Xcode build phase selects the appropriate native library for each architecture. The Apple packaging script also runs a hardware-free follow simulation with JavaScriptCore and the Rust library.
+Install the iOS Rust targets before building. The Xcode build phase selects the appropriate native library for each architecture. Run the Apple checks locally on a Mac. The packaging script simulates advertising and encrypted relay requests, then tests background following with JavaScriptCore and the Rust library. These tests use no physical radio.
 
 After generating the assets, open `App/apple/LumaSync.xcodeproj`, select the LumaSync scheme, set your personal team for your own device and run. The minimum targets are iOS 17 and macOS 14. Personal deployment may require your own unique bundle identifier. No iOS package is published.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+swift test
 bash scripts/apple.sh
 python3 tests/cli.py .build/darwin/lumasync
 bash scripts/simulator.sh
