@@ -768,6 +768,21 @@ details[open] summary {
 details .stack {
   gap: 12px;
 }
+/* Give the native checksum picker enough room for its full prompt on phones. */
+#manual .stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+#manual .fields {
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+#manual .field {
+  min-width: 0;
+}
+#manual select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .slider + .slider {
   margin-top: 12px;
 }

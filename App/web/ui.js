@@ -335,7 +335,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       setup = false;
     }
     if (e.type === "closed" || e.type === "error") {
-      stopFollowing();
+      resetOutput();
       shared?.share(false);
       target = null;
       receipt = "";
@@ -405,8 +405,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     binding,
     pending,
     draftOwner,
-    panelWrite,
+    liveWrite,
+    forwardTimer,
+    nextPreview = 0,
     forwarding = false;
+  const previewInterval = 50;
+  // A release completes its own input even if a newer dial or power event
+  // has already removed that preview from the queue.
+  const sliderInputs = new WeakMap();
   const groupLabels = Object.fromEntries(
     Array.from({ length: 16 }, (_, i) => [i, i.toString(16).toUpperCase()]),
   );
@@ -440,23 +446,39 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           `在主控上调节 ${group} 组造型灯亮度，看看这里的数值有没有变化。`,
         );
   }
+  function resetOutput() {
+    pending = null;
+    stopFollowing();
+  }
   function stopFollowing() {
     if (binding) link.cancelPublication(binding);
-    pending = binding = lastPanel = draftOwner = null;
+    if (pending?.owner) pending = null;
+    binding = lastPanel = draftOwner = null;
     input.select(panel.ready ? panelGroup : undefined);
     const hint = document.querySelector('[data-action="handheld"] small');
     if (hint) hint.textContent = panelSummary();
   }
   function onPanel(event) {
     if (event.type === "input") {
-      for (const value of input.push(event.bytes)) {
+      const values = input.push(event.bytes);
+      for (const value of values) {
         lastPanel = value;
         if (binding && link.direct) {
           directPanel(value);
         } else if (binding) {
-          pending = draftOwner = value;
-          forward();
+          const { on, dim, cct } = value;
+          pending = draftOwner = {
+            owner: binding,
+            codec: binding.codec,
+            fields: { ...binding.output, on, dim, cct },
+          };
         }
+      }
+      // A notification may contain several complete events. Consume the
+      // entire batch so the first radio slot uses the newest values.
+      if (values.length && binding) {
+        if (link.direct) drain();
+        else forward();
       }
       if ($("panel-value")) $("panel-value").textContent = panelValue();
       return;
@@ -478,56 +500,67 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (page === "devices") render();
   }
   async function forward() {
-    if (forwarding || busy || !pending || !binding) return;
-    const current = binding;
+    clearTimeout(forwardTimer);
+    if (forwarding || busy || !pending) return;
+    // A B1 command is a complete snapshot. Keep one replaceable snapshot
+    // while a manual, CLI or previous live write owns the unlabelled ACK.
+    if (link.pending) {
+      forwarding = true;
+      const codec = link.codec;
+      const acknowledged = await link.pending.done;
+      forwarding = false;
+      if (!acknowledged && pending?.codec === codec) pending = null;
+      return forward();
+    }
+    const update = pending;
+    const { codec, fields, owner, sample } = update;
+    const wait = nextPreview - performance.now();
+    if (sample && !sample.final && wait > 0) {
+      forwardTimer = setTimeout(forward, wait);
+      return;
+    }
+    pending = null;
+    if (link.codec !== codec || !link.output) return;
+    if (owner && (binding !== owner || !panel.ready)) return;
     forwarding = true;
     try {
-      // Coalesce dial updates while a desktop or manual command owns the ACK.
-      // Never deliver them across a disconnect, rebind or failed command.
-      while (link.pending) {
-        const acknowledged = await link.pending.done;
-        if (current !== binding) return;
-        if (!acknowledged) {
-          pending = null;
-          return;
-        }
-      }
-      if (busy || !pending) return;
-      const value = pending;
-      pending = null;
-      const fields = {
-        ...current.output,
-        on: value.on,
-        dim: value.dim,
-        cct: value.cct,
-      };
-      if (link.codec !== current.codec || !link.output || !panel.ready)
-        throw Error("Disconnected");
-      const frame = link.codec.light(fields);
-      panelWrite = link.hasReplies ? link.request(frame) : link.send(frame);
-      await panelWrite;
-      if (binding !== current) return;
+      const frame = codec.light(fields);
+      nextPreview = performance.now() + previewInterval;
+      liveWrite = link.hasReplies ? link.request(frame) : link.send(frame);
+      await liveWrite;
+      if (link.codec !== codec || (owner && binding !== owner)) return;
       target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
-      // An ACK belongs to this write, never to a newer edit or dial event.
-      if (draftOwner !== value) return;
-      Object.assign(state.light, fields);
-      preferGroupA = false;
-      save();
+      if (draftOwner !== update) return;
+      if (owner) {
+        Object.assign(state.light, fields);
+        preferGroupA = false;
+        save();
+      }
       status(
         link.hasReplies
-          ? t("Panel command acknowledged.", "控制器已收到主控指令。")
+          ? t("Controller acknowledged the command.", "控制器已收到指令。")
           : t("Sent without a reply.", "已请求发送，暂无回执。"),
       );
-      if (page === "lights" || page === "devices") render();
+      // Never replace the range element under a moving finger on slider ACK.
+      if (owner && page === "devices") render();
+      if (owner && page === "lights") {
+        if ($("l-on")) $("l-on").checked = fields.on;
+        reflectSliders(fields);
+      }
     } catch (error) {
-      if (binding === current) {
+      if (link.codec !== codec) return;
+      if (owner && binding === owner) {
         stopFollowing();
         panelIssue = explain(error);
         toast(panelIssue);
         render();
+      } else if (sample) {
+        if (sliderInputs.get(sample.el) === sample)
+          sliderInputs.delete(sample.el);
+        status(explain(error));
       }
     } finally {
-      panelWrite = null;
+      liveWrite = null;
       forwarding = false;
       if (pending) forward();
     }
@@ -661,7 +694,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       else if (panel.ready && canFollow()) {
         const { mask, gid, mode } = displayedLight();
         input.discardPartial();
-        pending = null;
         binding = { codec: link.codec, output: { mask, gid, mode } };
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
@@ -710,7 +742,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     trial = null;
   const trialBusy = () => link.direct && trial === link.codec;
   const jobs = [];
-  let transmitting = false;
+  let transmitting = false,
+    drainTimer;
 
   // Retain just the changed fields. A dial event never imports the other
   // values from the handheld's snapshot into the light editor.
@@ -725,13 +758,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     state.light = l;
     save();
-    if (page === "lights") {
-      for (const key of ["dim", "cct"]) {
-        const el = $("l-" + key);
-        if (!el || el.matches(":active")) continue;
-        el.value = l[key];
-        $("out-" + el.id).textContent = displayValue(el.id, l[key]);
-      }
+    if (page === "lights") reflectSliders(l);
+  }
+  function reflectSliders(l) {
+    for (const key of ["dim", "cct"]) {
+      const el = $("l-" + key);
+      if (!el || el.matches(":active")) continue;
+      el.value = l[key];
+      $("out-" + el.id).textContent = displayValue(el.id, l[key]);
     }
   }
   function currentJob(job) {
@@ -748,12 +782,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     // Newer dial values can still be live after an older field expires.
     // Never renew a queued change merely because the dial is still moving.
     const now = Date.now();
-    while (job.owner && job.changes[0]?.expiresAt <= now) job.changes.shift();
+    while (job.live && job.changes[0]?.expiresAt <= now) job.changes.shift();
     const change = job.changes[0];
     if (!change || change.expiresAt <= now) throw Error("Delivery expired");
     return change;
   }
   async function drain() {
+    clearTimeout(drainTimer);
     if (transmitting) return;
     transmitting = true;
     while (jobs.length) {
@@ -761,7 +796,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       try {
         while (job.changes.length) {
           if (!currentJob(job)) throw Error("Connection changed");
+          // Normally the native repeat window already paces previews. Also
+          // bound fast senders without holding a desktop reservation or lock.
+          const sample = job.changes[0].sample;
+          const wait = nextPreview - performance.now();
+          if (sample && !sample.final && wait > 0) {
+            transmitting = false;
+            drainTimer = setTimeout(drain, wait);
+            return;
+          }
           const publish = async () => {
+            if (!job.changes.length) return;
             const requested = nextChange(job);
             const slot = shared
               ? await shared.reserve(emitter.seq, job.ticket)
@@ -777,9 +822,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             let submittedDeadline = Infinity;
             try {
               // Input can be coalesced or revoked during the reservation.
+              if (!job.changes.length) {
+                cancel?.();
+                return;
+              }
               const change = nextChange(job);
               if (
-                job.owner &&
+                job.live &&
                 change !== requested &&
                 slot &&
                 Date.now() >= slot.expiresAt
@@ -793,7 +842,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 slot?.expiresAt ?? Infinity,
               );
               if (Date.now() >= expiresAt) throw Error("Delivery expired");
-              const { intent } = job.changes.shift();
+              const { intent, sample } = job.changes.shift();
+              if (sample) nextPreview = performance.now() + previewInterval;
+              if (job.live) job.active = { intent, cancel };
               if (job.ticket && draftOwner === job.ticket)
                 applyDesired([intent]);
               status(t("Sending…", "正在发送…"));
@@ -809,15 +860,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               // A desktop write can expire while waiting for the adapter.
               // Never replay it, but keep newer input on this same binding.
               if (
-                job.owner &&
+                job.live &&
                 slot?.publication &&
                 currentJob(job) &&
-                job.changes.length &&
-                Date.now() >= submittedDeadline &&
+                (job.active?.superseded ||
+                  (job.changes.length && Date.now() >= submittedDeadline)) &&
                 error.message?.includes("Delivery expired")
               )
                 return;
               throw error;
+            } finally {
+              job.active = null;
             }
           };
           if (shared) await emitter.exclusive(publish);
@@ -840,41 +893,77 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   function transmit(
     intents,
-    { owner, test, ticket, expiresAt = Date.now() + 8000 } = {},
+    { owner, sample, test, ticket, expiresAt = Date.now() + 8000 } = {},
   ) {
     if (!link.direct || (!test && !emitter.known))
       return Promise.reject(Error("Disconnected"));
     if (!intents.length) return Promise.resolve();
     if (ticket) draftOwner = ticket;
-    else if (!test) applyDesired(intents);
-    // Only merge adjacent operations from this binding. Manual edits and
-    // CLI requests keep their position and their own completion receipt.
-    const changes = intents.map((intent) => ({ intent, expiresAt }));
-    const tail = jobs.at(-1);
-    if (owner && tail?.owner === owner) {
-      for (const next of changes) {
-        tail.changes =
-          next.intent.command === "off"
-            ? []
-            : tail.changes.filter(
-                (i) => i.intent.command !== next.intent.command,
-              );
-        tail.changes.push(next);
+    else if (!test && !sample) applyDesired(intents);
+    const live = !!(owner || sample);
+    const changes = intents.map((intent) => ({ intent, expiresAt, sample }));
+    // Slider and dial edits can supersede each other. Keep the original
+    // owner on every job so stopping the dial never cancels a manual edit.
+    // Explicit button and CLI actions form ordering barriers.
+    if (live || intents[0].command === "off") {
+      const tail = jobs.at(-1);
+      // A second sequence number can describe the exact dial value already
+      // on air. Never discard a reversal or a change across a power command.
+      if (
+        owner &&
+        tail?.owner === owner &&
+        tail.active &&
+        !tail.active.superseded &&
+        !tail.changes.length &&
+        intents.length === 1 &&
+        intents[0].value !== undefined &&
+        intents[0].command === tail.active.intent.command &&
+        intents[0].value === tail.active.intent.value
+      )
+        return Promise.resolve();
+      const replaces = ({ intent }) =>
+        intents.some(
+          (i) => i.command === "off" || i.command === intent.command,
+        );
+      for (let n = jobs.length - 1; n >= 0; n--) {
+        const job = jobs[n];
+        if (!job.live || job.codec !== link.codec) break;
+        job.changes = job.changes.filter((change) => !replaces(change));
+        if (job.active?.cancel && replaces(job.active)) {
+          // Windows can still revoke a submitted packet waiting for radio.
+          job.active.superseded = true;
+          job.active.cancel();
+        }
+        if (!job.changes.length && n > 0) {
+          jobs.splice(n, 1);
+          job.resolve();
+        }
       }
-      return Promise.resolve();
+      const last = jobs.at(-1);
+      if (
+        live &&
+        last?.live &&
+        last.owner === owner &&
+        last.codec === link.codec
+      ) {
+        last.changes.push(...changes);
+        if (!owner) drain();
+        return Promise.resolve();
+      }
     }
     return new Promise((resolve, reject) => {
       jobs.push({
         codec: link.codec,
         group: emitter.group,
         changes,
+        live,
         owner,
         ticket,
         test,
         resolve,
         reject,
       });
-      drain();
+      if (!owner) drain();
     });
   }
   function directPanel(value) {
@@ -1135,7 +1224,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   function changeLamp(group, forget = false) {
     link.cancelPublication();
-    stopFollowing();
+    resetOutput();
     shared?.share(false);
     // Invalidate older commands even when returning to the same lamp group.
     link.codec = {};
@@ -1736,8 +1825,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     draftOwner = null;
     const displayed = displayedLight();
     // The automatic address may differ from the unedited studio defaults.
-    if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value)
-      stopFollowing();
+    if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value) {
+      resetOutput();
+    }
     state.light = { ...displayed, [key]: value };
     preferGroupA = false;
     status("");
@@ -2156,18 +2246,46 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if ($("st-" + key)) values[key] = read("st-" + key);
     return values;
   }
+  function liveSlider(el, key, final) {
+    if (!["dim", "cct"].includes(key) || (!directAvailable() && !link.output))
+      return;
+    const value = Number(el.value);
+    const sample = { el, value, codec: link.codec, final };
+    if (!final) sliderInputs.set(el, sample);
+    if (link.direct) {
+      const intent =
+        key === "dim"
+          ? { command: "dim", value }
+          : { command: "temperature", value: value * 100 };
+      transmit([intent], { sample }).catch((error) => {
+        if (sample.codec !== link.codec) return;
+        if (sliderInputs.get(el) === sample) sliderInputs.delete(el);
+        toast(explain(error));
+      });
+    } else {
+      pending = draftOwner = {
+        sample,
+        codec: link.codec,
+        fields: { ...displayedLight() },
+      };
+      forward();
+    }
+  }
   document.addEventListener("input", ({ target: el }) => {
     const [prefix, key] = el.id.split("-");
     if (
       prefix === "l" &&
-      binding &&
       ["mask", "gid", "mode"].includes(key) &&
-      Number(el.value) !== binding.output[key]
-    )
-      stopFollowing();
+      Number(el.value) !== displayedLight()[key]
+    ) {
+      resetOutput();
+    }
     if (el.type === "range") {
       $("out-" + el.id).textContent = displayValue(el.id, el.value);
-      if (prefix === "l") editLight(key, Number(el.value));
+      if (prefix === "l") {
+        editLight(key, Number(el.value));
+        liveSlider(el, key, false);
+      }
     }
     if (el.id === "scene") {
       scene = el.value;
@@ -2254,13 +2372,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         save();
         render();
       } else if (prefix === "l") {
-        editLight(key, read(el.id));
-        if (directAvailable() && ["dim", "cct"].includes(key)) {
-          await transmit([
-            key === "dim"
-              ? { command: "dim", value: read(el.id) }
-              : { command: "temperature", value: read(el.id) * 100 },
-          ]);
+        const value = read(el.id);
+        const preview = sliderInputs.get(el);
+        sliderInputs.delete(el);
+        // Some controls report a distinct endpoint only on change. A value
+        // already reflected from the dial must not turn into a manual send.
+        if (
+          preview &&
+          (preview.value === value || displayedLight()[key] === value)
+        ) {
+          preview.final = true;
+          if (link.direct) drain();
+          else forward();
+          reflectSliders(displayedLight());
+        } else {
+          editLight(key, value);
+          if (el.type === "range") liveSlider(el, key, true);
         }
       } else if (prefix === "st" || el.id === "fade" || el.id === "wait") {
         if (el.validity.valid) draft = stageStep();
@@ -2296,7 +2423,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           // Applying a white-light setting replaces an older unsent dial
           // value. A dial turn after this click still follows the manual write.
           if (frame[1] === 177) pending = draftOwner = null;
-          if (panelWrite) await panelWrite;
+          if (liveWrite) await liveWrite;
           while (link.pending) {
             if (!(await link.pending.done)) throw Error("No controller reply");
           }
@@ -2402,7 +2529,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return startConnection();
     if (id === "disconnect" || id === "again") {
       const retry = !["Direct", "Nearby"].includes(link.profile) && !link.ready;
-      stopFollowing();
+      resetOutput();
       shared?.share(false);
       await link.close();
       setup = retry;
@@ -2539,7 +2666,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     else if (op === "load") {
       presets.cancel();
       const s = state.scenes[k];
-      stopFollowing();
+      resetOutput();
       preferGroupA = false;
       scene = s.name;
       stepIndex = -1;
@@ -2584,7 +2711,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           )
         ) {
           preferGroupA = false;
-          stopFollowing();
+          resetOutput();
         }
         history = recent;
         if (stepIndex >= state.steps.length) {
