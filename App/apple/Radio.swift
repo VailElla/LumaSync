@@ -60,7 +60,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   private func connected() {
     ready = true
-    emit(["type": "ready", "detected": inspecting])
+    emit(["type": "ready", "detected": inspecting, "writeEvents": writer != nil])
   }
 
   private func receive(_ bytes: Data) {
@@ -149,6 +149,9 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       waitingForAck = mode == .withResponse
       selected.writeValue(bytes, for: writer, type: mode)
+      if mode == .withoutResponse && selected.canSendWriteWithoutResponse {
+        emit(["type": "written"])
+      }
     default: fail("Unsupported transport operation")
     }
   }
@@ -262,6 +265,11 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     receive(data)
   }
 
+  func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+    guard peripheral === selected, writer?.properties.contains(.write) == false else { return }
+    emit(["type": "written"])
+  }
+
   func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
     guard peripheral === selected, characteristic === writer else { return }
     waitingForAck = false
@@ -269,6 +277,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     if relay {
       if ready { emit(["type": "published"]) }
       else { connected() }
+    } else {
+      emit(["type": "written"])
     }
   }
 }

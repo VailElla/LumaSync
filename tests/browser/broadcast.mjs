@@ -326,20 +326,19 @@ test("an in-flight dial event cannot overwrite a later manual adjustment or repl
   });
   await ui.sent(3);
   await ui.ack();
-  assert.equal((await ui.sent(4)).at(-1)[18], 52);
-  await ui.ack();
-  assert.equal((await ui.sent(5)).at(-1)[18], 77);
+  // The obsolete 52% dial value must never consume a radio window.
+  assert.equal((await ui.sent(4)).at(-1)[18], 77);
   await ui.ack();
   assert.equal(await ui.page.locator("#l-dim").inputValue(), "77");
   await ui.send(multiple);
-  assert.equal((await ui.sent(6)).at(-1)[14], 65);
+  assert.equal((await ui.sent(5)).at(-1)[14], 65);
   await ui.page.evaluate(() => lumaEvent({ type: "closed", channel: "panel" }));
   await ui.ack();
-  await ui.sent(6);
+  await ui.sent(5);
   await ui.click("devices");
   await ui.click("disconnect");
   await ui.open();
-  await ui.sent(6);
+  await ui.sent(5);
 });
 
 test("expired fields before a manual edit cannot cancel a later handheld off", async (t) => {
@@ -745,4 +744,105 @@ test("returning to a saved lamp never repeats pairing or moves a binding across 
       [65, 1],
     ],
   );
+});
+
+for (const relay of [false, true]) {
+  const route = relay ? "Apple relay" : "Android direct";
+  test(
+    route +
+      " · slider previews precede release and a slow radio gets only the latest values",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.hold();
+      const drag = (id, values, release = false) =>
+        ui.page.locator("#l-" + id).evaluate(
+          (el, { values, release }) => {
+            for (const value of values) {
+              el.value = value;
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            if (release)
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+          },
+          { values, release },
+        );
+      await drag("dim", [1, 2, 3, 4, 5]);
+      assert.equal((await ui.sent(3)).at(-1)[18], 1);
+      await ui.ack();
+      assert.equal((await ui.sent(4)).at(-1)[18], 5);
+      await drag("dim", [8, 9, 10, 50, 100], true);
+      await drag("cct", [27, 28, 37, 48, 65], true);
+      await ui.ack();
+      assert.equal((await ui.sent(5)).at(-1)[18], 100);
+      await ui.ack();
+      assert.deepEqual(
+        (await ui.sent(6)).at(-1).slice(14),
+        [70, 0, 1, 100, 0, 0],
+      );
+      await drag("dim", [5, 2, 1, 0], true);
+      await ui.ack();
+      assert.deepEqual(
+        (await ui.sent(7)).at(-1).slice(14),
+        [67, 0, 1, 0, 0, 0],
+      );
+      await ui.ack();
+      await ui.sent(7);
+      assert.equal(await ui.page.locator("#out-l-dim").textContent(), "0%");
+    },
+  );
+
+  test(
+    route +
+      " · one burst retains the newest panel change per field, including zero",
+    async (t) => {
+      const ui = await client(t, relay);
+      await ui.pair();
+      await ui.follow();
+      await ui.hold();
+      const zero = panelEvent(5, { dim: 0 });
+      await ui.send(
+        [
+          panelEvent(1, { dim: 100 }),
+          panelEvent(2, { cct: 27, changed: 4 }),
+          panelEvent(3, { dim: 5 }),
+          panelEvent(4, { cct: 65, changed: 4 }),
+          zero,
+          zero,
+        ].join(""),
+      );
+      assert.deepEqual(
+        (await ui.sent(3)).at(-1).slice(14),
+        [70, 0, 1, 100, 0, 0],
+      );
+      await ui.ack();
+      assert.deepEqual(
+        (await ui.sent(4)).at(-1).slice(14),
+        [67, 0, 1, 0, 0, 0],
+      );
+      await ui.send(panelEvent(6, { dim: 0 }));
+      await ui.ack();
+      await ui.sent(4);
+    },
+  );
+}
+
+test("dragging temperature with the pointer down sends paced previews and commits the endpoint", async (t) => {
+  const ui = await client(t, true);
+  await ui.pair();
+  const range = ui.page.locator("#l-cct");
+  const { x, y, width, height } = await range.boundingBox();
+  const move = (fraction) =>
+    ui.page.mouse.move(x + fraction * width, y + height / 2);
+  await move(0.1);
+  await ui.page.mouse.down();
+  await ui.sent(3);
+  await move(0.6);
+  await ui.sent(4);
+  await move(0.999);
+  await ui.page.mouse.up();
+  const packets = (await ui.sent(5)).slice(2);
+  assert.ok(packets.every((p) => p[14] === 70));
+  assert.ok(packets[0][17] < packets[1][17]);
+  assert.equal(packets[2][17], 100);
 });

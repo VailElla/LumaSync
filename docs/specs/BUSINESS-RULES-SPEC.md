@@ -10,6 +10,12 @@
 
 The [panel and continuous-light workflow](PANEL-LINK.md) supersedes the original mixed product plan. The application starts disconnected, offers real device discovery and never represents an offline edit or test exchange as an operation on a lamp. Only show supported settings for a selected output. Preserve the two-step scene confirmation and stored preferences. The following transmitter, exposure and flash contracts remain for compatibility tests and existing local data. They are outside the end-user light controls.
 
+### Live white-light adjustment
+
+On a confirmed lamp or ready controller, moving a brightness or white temperature slider sends the first change immediately. While dragging, sample the latest target at a bounded rate. Release commits the latest value even if the output is busy. An identical value already sent or waiting need not be sent twice. A newer change replaces unsent values of the same field. Keep explicit actions and CLI receipts ordered. Changing the destination or disconnecting invalidates pending edits. Offline controls and timeline steps remain drafts.
+
+Percentage controls include every integer from 0 through 100. Zero requests zero brightness and leaves the independent power setting alone. Raw controller fields retain their documented byte scale.
+
 ## 1. Core Architectural Principles
 
 1. **Shared Rules, Relative Power**: All device classes share one canonical business-rule model and relative power representation (`1/1` down through extended low floors, plus optional overdrive above `1/1`).

@@ -297,6 +297,34 @@ test("native scan, status, trigger input and bridge output stay separate; discon
     native.filter((m) => m.channel === "panel" && m.op === "write").length,
     0,
   );
+  // Native adapters report when the channel can accept another write.
+  // The protocol reply can arrive first, and a send-only link has no reply.
+  const connect = async (notify) => {
+    await output.connect({
+      kind: "ble",
+      profile: "Bridge",
+      scope: "include",
+      service: "fec0",
+      write: "fec7",
+      notify,
+    });
+    window.lumaEvent({ type: "ready", writeEvents: true });
+  };
+  await connect("fec8");
+  const early = output.request(frame);
+  window.lumaEvent({ type: "data", hex: "F0 B1" });
+  await assert.rejects(output.request(frame), /busy/);
+  window.lumaEvent({ type: "written" });
+  assert.equal((await early).ack, true);
+  await output.close();
+  await connect();
+  const sending = output.send(frame);
+  await assert.rejects(output.send(frame), /busy/);
+  window.lumaEvent({ type: "written" });
+  await sending;
+  const interrupted = output.send(frame);
+  await output.close();
+  await assert.rejects(interrupted, /Disconnected/);
   await panel.close();
   window.lumaEvent({ channel: "panel", type: "ready" });
   assert.equal(panel.ready, false);
