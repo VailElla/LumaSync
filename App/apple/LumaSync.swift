@@ -197,6 +197,24 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         const main = document.querySelector("main");
         const nav = document.querySelector("nav");
         const audit = {};
+        const layout = () => {
+          const box = el => {
+            const {left, top, right, bottom} = el.getBoundingClientRect();
+            return [left, top, right, bottom];
+          };
+          const aside = document.querySelector("aside");
+          return {
+            viewport: [innerWidth, innerHeight],
+            client: [document.documentElement.clientWidth, document.documentElement.clientHeight],
+            visual: [visualViewport.width, visualViewport.height, visualViewport.scale],
+            landscape: matchMedia("(max-height: 540px) and (min-width: 540px) and (orientation: landscape)").matches,
+            display: getComputedStyle(document.body).display,
+            body: box(document.body), aside: box(aside), nav: box(nav), main: box(main),
+            padding: getComputedStyle(aside).padding,
+            buttons: Array.from(nav.children, box)
+          };
+        };
+        const geometry = {};
         const check = (name) => {
           const rect = main.getBoundingClientRect();
           const tabs = nav.getBoundingClientRect();
@@ -211,6 +229,8 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
           if (main.scrollWidth > main.clientWidth + 1) failures.push("page width");
           if (tabs.bottom > innerHeight+1 || tabs.right > innerWidth+1 ||
             (tabs.top < rect.bottom-1 && tabs.right > rect.left+1)) failures.push("navigation overlap");
+          if (name === "home" || failures.includes("navigation overlap") && !geometry.failure)
+            geometry[failures.length ? "failure" : name] = layout();
           for (const element of visible) {
             const box = element.getBoundingClientRect();
             const target = element.type === "checkbox" ? element.closest("label") : element;
@@ -232,7 +252,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         };
         check("home");
         const result = {
-          size: [innerWidth,innerHeight], audit,
+          size: [innerWidth,innerHeight], audit, geometry,
           discovery: !!document.querySelector('[data-action=discover]'),
           disconnected: !document.querySelector('[data-action=light]'),
           nativeRadio: !!window.webkit.messageHandlers.lighting && !window.webkit.messageHandlers.desktop
@@ -269,6 +289,10 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         document.getElementById("toast").hidden=true;
         result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.broadcast && result.panel &&
           result.noOutput && result.steps === 1 && result.confirm && result.draft === '37' && result.legal > 0;
+        if (geometry.failure) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          geometry.afterDelay = layout();
+        }
         return JSON.stringify(result);
       })()
       """
