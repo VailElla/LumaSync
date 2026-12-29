@@ -16,7 +16,7 @@ const temp = "F0BE080102010A01282B048B";
 const off = "F0BE080102030A000541016C";
 const multiple = "F0BE080102010A01052E0712";
 
-async function client(t, relay = false, locale = "zh-CN", apple = "") {
+async function client(t, relay = false, locale = "zh-CN", apple = "", nativeFollow = false) {
   const page = await browser.newPage({
     locale,
     isMobile: true,
@@ -30,11 +30,15 @@ async function client(t, relay = false, locale = "zh-CN", apple = "") {
   });
   page.setDefaultTimeout(4500);
   await page.addInitScript(
-    ({ relay, apple }) => {
+    ({ relay, apple, nativeFollow }) => {
+      window.lumaNativeFollow = nativeFollow;
       window.sent = [];
       window.requests = [];
       window.hold = false;
-      window.respond = () => lumaEvent({ type: "published", channel: "light" });
+      window.respond = () => lumaEvent({
+        type: "published", channel: "light",
+        publication: requests.filter((r) => r.op === "write").at(-1)?.publication,
+      });
       const mock = (body) => {
         const { channel, op, profile, hex } = body;
         window.requests.push(body);
@@ -55,7 +59,7 @@ async function client(t, relay = false, locale = "zh-CN", apple = "") {
           if (channel !== "light" || op !== (relay ? "write" : "advertise"))
             throw Error("Output crossed to handheld or wrong transport");
           window.sent.push(Wire.parse(hex));
-          if (!window.hold) emit({ type: "published" });
+          if (!window.hold) emit({ type: "published", publication: body.publication });
         }
       };
       if (relay || apple) {
@@ -66,6 +70,7 @@ async function client(t, relay = false, locale = "zh-CN", apple = "") {
           broadcast: {
             async postMessage(msg) {
               window.requests.push(msg);
+              if (msg.op === "reserve") return { seq: seq++ };
               if (msg.op === "start") enabled = true;
               if (msg.op === "stop") enabled = false;
               if (msg.op === "publish") {
@@ -104,7 +109,7 @@ async function client(t, relay = false, locale = "zh-CN", apple = "") {
           );
       } else window.AndroidBridge = { postMessage: (s) => mock(JSON.parse(s)) };
     },
-    { relay, apple },
+    { relay, apple, nativeFollow },
   );
   await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
   const control = (id) => page.locator('[data-action="' + id + '"]').first();
@@ -902,6 +907,98 @@ test("returning to a saved lamp never repeats pairing or moves a binding across 
       [65, 1],
     ],
   );
+});
+
+test("iOS foreground UUID output still follows locally and releases on hide", async (t) => {
+  const ui = await client(t, false, "en-US", "ios", true);
+  await ui.pair();
+  await ui.follow();
+  await ui.send(dim);
+  const words = (await ui.sent(3)).at(-1);
+  assert.equal(words[3], 0x0509);
+  assert.equal(words[6] ^ (words[2] + 2), 0x43);
+  assert.equal(await ui.page.evaluate(() => requests.some((r) => r.op === "follow")), false);
+  await ui.page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await ui.send(off);
+  assert.equal(await ui.page.evaluate(() => requests.at(-1).op), "close");
+  await ui.sent(3);
+});
+
+test("iOS hands the route to the app and never sends buffered input twice", async (t) => {
+  const ui = await client(t, true, "en-US", "", true);
+  await ui.pair();
+  await ui.follow();
+  const binding = await ui.page.evaluate(() => requests.find((r) => r.op === "follow"));
+  assert.equal(binding.route.direct, true);
+  assert.equal(binding.route.panelGroup, 10);
+  assert.equal(binding.route.output.group, 1);
+  assert.equal(binding.route.output.id.length, 3);
+  await ui.send(multiple);
+  assert.equal((await ui.packets()).length, 2);
+  await ui.page.reload();
+  await ui.page.evaluate(async (binding) => {
+    await lumaReady;
+    lumaEvent({ ...binding, type: "resumed" });
+  }, binding);
+  await ui.click("handheld");
+  await ui.send(dim);
+  await ui.click("follow");
+  assert.deepEqual(await ui.packets(), []);
+  assert.deepEqual(await ui.page.evaluate(() => requests.map((r) => r.op)), ["resume", "stop"]);
+});
+
+test("iOS relay expiry rejects only its own request and keeps following", async (t) => {
+  const ui = await client(t, true, "en-US", "", true);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("lights");
+  await ui.hold();
+  await ui.click("direct-on");
+  await ui.sent(3);
+  await ui.click("direct-off");
+  const expire = await ui.page.evaluate(() => {
+    const publication = requests.filter((r) => r.op === "write").at(-1).publication;
+    lumaEvent({ type: "deliveryExpired", publication });
+    return publication;
+  });
+  assert.ok(expire);
+  await ui.sent(4);
+  await ui.click("direct-on");
+  await ui.page.evaluate((publication) => {
+    lumaEvent({ type: "published", publication });
+    lumaEvent({ type: "deliveryExpired", publication });
+  }, expire);
+  assert.equal((await ui.packets()).length, 4);
+  await ui.page.evaluate(() => {
+    const publication = requests.filter((r) => r.op === "write").at(-1).publication;
+    lumaEvent({ type: "published", publication });
+  });
+  await ui.sent(5);
+  assert.equal(await ui.page.evaluate(() => requests.some((r) => ["stop", "close"].includes(r.op))), false);
+});
+
+test("iOS handheld off supersedes unsent slider updates without a page replay", async (t) => {
+  const ui = await client(t, true, "en-US", "", true);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("lights");
+  await ui.hold();
+  const range = ui.page.locator("#l-dim");
+  await range.evaluate((el) => {
+    for (const level of [40, 80]) {
+      el.value = level;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await ui.sent(3);
+  await ui.send(off);
+  await range.dispatchEvent("change");
+  await ui.ack();
+  await ui.page.waitForTimeout(100);
+  await ui.sent(3);
 });
 
 test("Android keeps a hidden session live and drops the binding on link loss", async (t) => {

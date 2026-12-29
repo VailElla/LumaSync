@@ -24,6 +24,181 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   private var port: SerialPort?
   #endif
 
+  #if os(iOS)
+  var role = ""
+  private var session: MobileSession { .shared }
+  private var restoring: UUID?
+  private var reconnecting = false
+  private var retries = RelayRetries()
+  private var retry: DispatchWorkItem?
+  private var writeTicket = 0
+  private var publication = ""
+  private var bridge = false
+  private var scope = "include"
+  var isReady: Bool { ready }
+  var isRelay: Bool { relay }
+  var generation: Int { connection }
+
+  var snapshot: [String: Any]? {
+    guard let id = selected?.identifier ?? restoring, let serviceID, let writeID else { return nil }
+    return ["id": id.uuidString, "service": serviceID.uuidString, "write": writeID.uuidString,
+            "notify": notifyID?.uuidString ?? "", "relay": relay, "connection": connection,
+            "scope": scope]
+  }
+
+  func restore(_ config: [String: Any]) {
+    guard let id = config["id"] as? String, let identifier = UUID(uuidString: id),
+          let service = config["service"] as? String, let write = config["write"] as? String,
+          let notify = config["notify"] as? String else { return }
+    restoring = identifier
+    inputOnly = role == "panel"
+    relay = config["relay"] as? Bool == true
+    bridge = !inputOnly && !relay
+    scope = config["scope"] as? String ?? "include"
+    connection = config["connection"] as? Int ?? 0
+    serviceID = CBUUID(string: service)
+    writeID = CBUUID(string: write)
+    notifyID = notify.isEmpty ? nil : CBUUID(string: notify)
+    central = makeCentral()
+  }
+
+  func centralManager(_ manager: CBCentralManager, willRestoreState dict: [String: Any]) {
+    guard manager === central, let restoring,
+          let devices = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral],
+          let device = devices.first(where: { $0.identifier == restoring }) else { return }
+    selected = device
+    device.delegate = self
+    // iOS can deliver a buffered notification before poweredOn or discovery.
+    receiver = device.services?.first(where: { $0.uuid == serviceID })?
+      .characteristics?.first(where: { $0.uuid == notifyID })
+  }
+
+  private func resumeConnection(_ manager: CBCentralManager, id: UUID) {
+    restoring = nil
+    if selected == nil && !inputOnly {
+      selected = manager.retrievePeripherals(withIdentifiers: [id]).first
+    }
+    guard let device = selected, session.following else {
+      return fail("Bluetooth session ended")
+    }
+    device.delegate = self
+    switch device.state {
+    case .connected:
+      reconnecting = relay
+      if inputOnly, receiver?.isNotifying == true { connected() }
+      else { centralManager(manager, didConnect: device) }
+    case .connecting:
+      reconnecting = relay
+    default:
+      if inputOnly { fail("Handheld disconnected") }
+      else { reconnect() }
+    }
+  }
+
+  func closeRestoredLink() {
+    close()
+    emit(["type": "closed"])
+  }
+
+  func stopRetry() {
+    retry?.cancel()
+    retry = nil
+    if reconnecting || restoring != nil {
+      reconnecting = false
+      restoring = nil
+      closeRestoredLink()
+    }
+  }
+
+  private func reconnect() {
+    guard session.following, !inputOnly, let selected, let central else { return }
+    ready = false
+    waitingForAck = false
+    writer = nil
+    receiver = nil
+    writeTicket += 1
+    if !reconnecting { session.lostOutput() }
+    reconnecting = true
+    if selected.state == .disconnected {
+      central.connect(selected)
+    } else if selected.state != .connecting {
+      central.cancelPeripheralConnection(selected)
+    }
+  }
+
+  func superseded(_ publication: String) {
+    emit(["type": "superseded", "publication": publication])
+  }
+
+  func wake() {
+    if ready { drain() }
+    else if restoring == nil, reconnecting, selected?.state == .disconnected {
+      retry?.cancel()
+      retry = nil
+      retries.reset()
+      reconnect()
+    }
+  }
+
+  private func retryConnection() {
+    guard let delay = retries.nextDelay() else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.reconnecting, self.selected?.state == .disconnected else { return }
+      self.reconnect()
+    }
+    retry = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  func drain() {
+    guard ready, !waitingForAck, let selected, selected.state == .connected,
+          let writer, !session.busy else { return }
+    let mode: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
+    guard mode == .withResponse || selected.canSendWriteWithoutResponse,
+          let job = session.next() else { return }
+    publication = job["publication"] as? String ?? ""
+    guard let expires = job["expires"] as? Double,
+          expires > Date().timeIntervalSince1970 * 1000 else {
+      // Expiration belongs to one request. A newer dial event can still be live.
+      session.discardUnsent()
+      if !relay { return fail("Delivery expired") }
+      if !publication.isEmpty { emit(["type": "deliveryExpired", "publication": publication]) }
+      DispatchQueue.main.async { [weak self] in self?.drain() }
+      return
+    }
+    guard let bytes = job["bytes"] as? [UInt8], (1...20).contains(bytes.count),
+          bytes.count <= selected.maximumWriteValueLength(for: mode) else {
+      return fail("Invalid GATT write")
+    }
+    waitingForAck = mode == .withResponse
+    writeTicket += 1
+    let ticket = writeTicket
+    selected.writeValue(Data(bytes), for: writer, type: mode)
+    if !waitingForAck { completeWrite() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (relay ? 6 : 3)) { [weak self] in
+      guard let self, self.writeTicket == ticket, self.session.busy else { return }
+      if self.relay && self.session.following { self.reconnect() }
+      else { self.fail("Bluetooth write timed out") }
+    }
+    if !session.busy { DispatchQueue.main.async { [weak self] in self?.drain() } }
+  }
+
+  private func completeWrite() {
+    if let event = session.written() {
+      emit(["type": event, "publication": publication])
+    }
+  }
+  #endif
+
+  private func makeCentral() -> CBCentralManager {
+    #if os(iOS)
+    let options = [CBCentralManagerOptionRestoreIdentifierKey: "io.github.vailella.lumasync." + role]
+    return CBCentralManager(delegate: self, queue: .main, options: options)
+    #else
+    return CBCentralManager(delegate: self, queue: .main)
+    #endif
+  }
+
   init(emit: @escaping ([String: Any]) -> Void) { self.deliver = emit }
 
   private func emit(_ event: [String: Any]) {
@@ -33,6 +208,19 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
 
   func close() {
+    #if os(iOS)
+    retry?.cancel()
+    retry = nil
+    retries.reset()
+    restoring = nil
+    reconnecting = false
+    bridge = false
+    writeTicket += 1
+    session.stop(role == "panel" ? "disconnectInput" : "disconnectOutput")
+    #endif
+    serviceID = nil
+    writeID = nil
+    notifyID = nil
     #if os(macOS)
     port?.close()
     port = nil
@@ -60,11 +248,28 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   private func connected() {
     ready = true
+    #if os(iOS)
+    retries.reset()
+    reconnecting = false
+    if session.following {
+      session.resume()
+      if !inputOnly { drain() }
+      return
+    }
+    #endif
     emit(["type": "ready", "detected": inspecting, "writeEvents": writer != nil])
   }
 
   private func receive(_ bytes: Data) {
     guard !bytes.isEmpty else { return }
+    #if os(iOS)
+    if inputOnly { session.input(bytes) }
+    else if bridge || inspecting {
+      let forward = session.response(bytes)
+      drain()
+      if !forward { return }
+    }
+    #endif
     emit(["type": "data", "hex": bytes.map { String(format: "%02X", $0) }.joined(separator: " ")])
   }
 
@@ -85,8 +290,12 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       inputOnly = body["profile"] as? String == "Panel"
       relay = body["profile"] as? String == "Direct"
       inspecting = body["profile"] as? String == "Nearby"
+      #if os(iOS)
+      bridge = body["profile"] as? String == "Bridge"
+      scope = body["scope"] as? String ?? "include"
+      #endif
       if inspecting {
-        central = CBCentralManager(delegate: self, queue: .main)
+        central = makeCentral()
         return
       }
       serviceID = uuid(body["service"])
@@ -95,7 +304,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       notifyID = uuid(notify)
       guard serviceID != nil, writeID != nil, notify.isEmpty || notifyID != nil,
             body["profile"] as? String != "E" else { return fail("Invalid GATT configuration") }
-      central = CBCentralManager(delegate: self, queue: .main)
+      central = makeCentral()
     case "select":
       guard let central, central.state == .poweredOn, selected == nil,
             let id = body["id"] as? Int, devices.indices.contains(id) else { return }
@@ -123,7 +332,12 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       } catch { fail(error.localizedDescription) }
     #endif
     case "write":
-      guard ready, let hex = body["hex"] as? String, hex.utf8.count <= 59 else {
+      #if os(iOS)
+      let mayQueue = (reconnecting || restoring != nil) && relay && session.following
+      #else
+      let mayQueue = false
+      #endif
+      guard ready || mayQueue, !inputOnly, let hex = body["hex"] as? String, hex.utf8.count <= 59 else {
         return fail("Invalid write or disconnected")
       }
       let fields = hex.split(separator: " ")
@@ -134,6 +348,16 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       #if os(macOS)
       if let port {
         if !port.send(bytes) { fail("Serial write failed") }
+        return
+      }
+      #endif
+      #if os(iOS)
+      if relay || bridge || inspecting {
+        let expiry = (body["expiresAt"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 * 1000 + 3000
+        session.manual(bytes, relay: relay, scope: scope, replies: notifyID != nil,
+                       expiry: expiry, publication: body["publication"] as? String ?? "",
+                       field: body["liveField"] as? String ?? "")
+        if mayQueue { wake() }
         return
       }
       #endif
@@ -160,8 +384,17 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard manager === central else { return }
     switch manager.state {
     case .poweredOn:
+      #if os(iOS)
+      if let restoring { return resumeConnection(manager, id: restoring) }
+      #endif
       if selected == nil {
+        #if os(iOS)
+        let services = inspecting ? ["FEC0", "1828", "FEE9", "A002"].map { CBUUID(string: $0) }
+                                  : [serviceID].compactMap { $0 }
+        manager.scanForPeripherals(withServices: services)
+        #else
         manager.scanForPeripherals(withServices: relay ? [serviceID].compactMap { $0 } : nil)
+        #endif
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak manager] in
           guard let self, let manager, manager === self.central, manager.isScanning else { return }
           manager.stopScan()
@@ -185,6 +418,18 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {
     guard manager === central, device === selected else { return }
+    #if os(iOS)
+    // Give discovery and the encrypted handshake a bounded portion of
+    // the delivery window. A later attempt cannot cancel a newer link.
+    if relay && session.following {
+      writeTicket += 1
+      let ticket = writeTicket
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        guard let self, self.writeTicket == ticket, !self.ready else { return }
+        self.reconnect()
+      }
+    }
+    #endif
     if inspecting {
       device.discoverServices(["FEC0", "1828", "FEE9", "A002"].map { CBUUID(string: $0) })
     } else if let serviceID {
@@ -194,17 +439,34 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func centralManager(_ manager: CBCentralManager, didFailToConnect device: CBPeripheral, error: Error?) {
     guard manager === central, device === selected else { return }
+    #if os(iOS)
+    if reconnecting && session.following { return retryConnection() }
+    #endif
     fail("Bluetooth connection failed")
   }
 
   func centralManager(_ manager: CBCentralManager, didDisconnectPeripheral device: CBPeripheral, error: Error?) {
     guard manager === central, device === selected else { return }
+    #if os(iOS)
+    if relay && session.following {
+      if reconnecting {
+        writeTicket += 1
+        writer = nil
+        waitingForAck = false
+        return retryConnection()
+      }
+      return reconnect()
+    }
+    #endif
     close()
     emit(["type": "closed"])
   }
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
     guard peripheral === selected else { return }
+    #if os(iOS)
+    if error != nil && relay && session.following { return reconnect() }
+    #endif
     if inspecting {
       guard error == nil else { return fail("Service discovery failed") }
       if let bridge = peripheral.services?.first(where: { $0.uuid == CBUUID(string: "FEC0") }) {
@@ -227,6 +489,9 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
     guard peripheral === selected, service.uuid == serviceID else { return }
+    #if os(iOS)
+    if error != nil && relay && session.following { return reconnect() }
+    #endif
     guard error == nil, let chars = service.characteristics else { return fail("Service discovery failed") }
     if !inputOnly {
       guard let tx = chars.first(where: { $0.uuid == writeID }),
@@ -249,7 +514,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return fail("Notification characteristic unavailable")
     }
     receiver = rx
-    peripheral.setNotifyValue(true, for: rx)
+    if rx.isNotifying { connected() }
+    else { peripheral.setNotifyValue(true, for: rx) }
   }
 
   func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
@@ -267,12 +533,22 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
     guard peripheral === selected, writer?.properties.contains(.write) == false else { return }
+    #if os(iOS)
+    if bridge || inspecting { return drain() }
+    #endif
     emit(["type": "written"])
   }
 
   func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
     guard peripheral === selected, characteristic === writer else { return }
     waitingForAck = false
+    #if os(iOS)
+    if error != nil && relay && session.following { return reconnect() }
+    if error == nil && ready && (relay || bridge || inspecting) {
+      completeWrite()
+      return drain()
+    }
+    #endif
     if error != nil { return fail("GATT write failed") }
     if relay {
       if ready { emit(["type": "published"]) }

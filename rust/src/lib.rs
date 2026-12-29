@@ -90,8 +90,8 @@ pub fn evaluate(r: &Value) -> Result<Value> {
         _ => Err("Unsupported operation".into()),
     }
 }
-#[cfg(target_arch = "wasm32")]
-mod wasm {
+#[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
+mod buffer {
     use super::*;
     use std::cell::RefCell;
     thread_local! {
@@ -99,7 +99,8 @@ mod wasm {
     }
     // A single reusable buffer is owned by the module. The JS adapter makes
     // strictly synchronous calls and copies the response before the next one.
-    #[no_mangle]
+    #[cfg_attr(target_arch = "wasm32", no_mangle)]
+    #[cfg_attr(target_vendor = "apple", export_name = "lumasync_reserve")]
     pub extern "C" fn reserve(size: usize) -> *mut u8 {
         if size > 16 * 1024 * 1024 {
             return std::ptr::null_mut();
@@ -109,7 +110,8 @@ mod wasm {
             b.as_mut_ptr()
         })
     }
-    #[no_mangle]
+    #[cfg_attr(target_arch = "wasm32", no_mangle)]
+    #[cfg_attr(target_vendor = "apple", export_name = "lumasync_run")]
     pub extern "C" fn run() -> usize {
         BUFFER.with_borrow_mut(|b| {
             let result = serde_json::from_slice(b)
@@ -126,7 +128,8 @@ mod wasm {
             b.len()
         })
     }
-    #[no_mangle]
+    #[cfg_attr(target_arch = "wasm32", no_mangle)]
+    #[cfg_attr(target_vendor = "apple", export_name = "lumasync_output")]
     pub extern "C" fn output() -> *const u8 {
         BUFFER.with_borrow(|b| b.as_ptr())
     }

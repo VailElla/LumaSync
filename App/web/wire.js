@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-globalThis.lumaReady = globalThis.lumaReady.then(() => {
+function installWire() {
   "use strict";
   const { integer, rust } = Luma;
   function bytes(input) {
@@ -330,4 +330,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     MeshKeys,
     profiles,
   };
-});
+}
+if (globalThis.lumaReady) globalThis.lumaReady = globalThis.lumaReady.then(installWire);
+else installWire();

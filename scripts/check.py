@@ -6,7 +6,7 @@ import subprocess
 files = subprocess.check_output(["git", "ls-files", "-z"]).decode().strip("\0").split("\0")
 for name in files:
     path = pathlib.Path(name)
-    assert path.suffix in {".swift", ".md", ".yml", ".py", ".js", ".css", ".html", ".cs",
+    assert path.suffix in {".swift", ".h", ".md", ".yml", ".py", ".js", ".css", ".html", ".cs",
                            ".csproj", ".sh", ".xml", ".java", ".plist", ".mjs", ".rs", ".toml", ".lock", ".pbxproj", ".xcscheme", ".entitlements", ".xcconfig"} or path.name in {
                                ".gitignore", ".gitkeep", "NOTICE", "LICENSE"}, name
     body = path.read_text(encoding="utf-8")

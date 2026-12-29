@@ -10,6 +10,9 @@ ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 CURRENT_PROJECT_VERSION = 6
 MARKETING_VERSION = 0.1.4
 GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE[sdk=iphone*] = Background.plist
+SWIFT_OBJC_BRIDGING_HEADER[sdk=iphone*] = Core.h
+OTHER_LDFLAGS[sdk=iphone*] = $(inherited) -llumasync
 INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = Discover and control nearby lighting devices you select.
 INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription = Connect to lighting devices you select.
 INFOPLIST_KEY_UILaunchScreen_Generation = YES

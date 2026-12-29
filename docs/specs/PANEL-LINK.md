@@ -53,6 +53,10 @@ For example, bind input A (10) to lamp group 1. The 4300 K touch event produces 
 
 Each new dial change gets its own eight-second delivery window. Coalescing an unsent field replaces that field and its deadline. It cannot extend an older field's lifetime or shorten a fresh power-off request. A change of lamp group also invalidates any pending pairing trial. Only the group that completed a brightness trial and received user confirmation can be saved.
 
+### Temporary relay interruption on iOS
+
+While the input and its binding remain active, the app may reconnect the selected relay to finish unsent changes within their original delivery windows. The new transport must complete the normal handshake. Never substitute a different relay or replay a submitted write after an uncertain result. Ending the session or losing the input discards the binding. Restoring a system-preserved session can recover the binding and duplicate history, never a queue of old commands.
+
 ## Hardware evidence
 
 An independent device observation recorded a query (`F0 B6 01 00 D8`) and two real-time writes (`F0 B1 06 40 0A 01 05 2E 01 32` and `F0 B1 06 40 0A 01 05 41 01 70`). All three checksums include the starting byte. Both writes received `F0 B1` and a matching status echo. The external lamp did not visibly change. This confirms framing on that controller only. It does not establish that other controllers share its units, nor that relaying through that controller operates the lamp.

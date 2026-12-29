@@ -25,6 +25,9 @@ enum Entry {
 }
 
 struct StudioApp: App {
+  #if os(iOS)
+  @UIApplicationDelegateAdaptor(BluetoothAppDelegate.self) var appDelegate
+  #endif
   var body: some Scene {
     WindowGroup {
       StudioView()
@@ -64,13 +67,15 @@ struct StudioView: NativeView {
 
 final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
   weak var view: WKWebView?
+  #if os(macOS)
   private lazy var radio = Radio { [weak self] event in self?.emit(event) }
   private lazy var panel = Radio { [weak self] event in
     var message = event
     message["channel"] = "panel"
     self?.emit(message)
   }
-  private func emit(_ event: [String: Any]) {
+  #endif
+  func emit(_ event: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: event),
       let json = String(data: data, encoding: .utf8) else { return }
     view?.evaluateJavaScript("window.lumaEvent(\(json))")
@@ -78,8 +83,10 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   private let home = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "web")!
 
   func makeWebView() -> WKWebView {
+    #if os(macOS)
     radio.counterpart = panel
     panel.counterpart = radio
+    #endif
     let configuration = WKWebViewConfiguration()
     configuration.userContentController.add(self, name: "lighting")
     configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "broadcast")
@@ -88,6 +95,8 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     #else
     // Use the same responsive viewport on iPhone and iPad.
     configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+    configuration.userContentController.addUserScript(WKUserScript(
+      source: "globalThis.lumaNativeFollow = true", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     #if os(iOS)
     if CommandLine.arguments.contains("--self-test") {
       configuration.websiteDataStore = .nonPersistent()
@@ -112,9 +121,9 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     LampPublisher.shared.detach(web)
     web.configuration.userContentController.removeScriptMessageHandler(forName: "broadcast", contentWorld: .page)
     view = nil
+    #if os(macOS)
     radio.close()
     panel.close()
-    #if os(macOS)
     web.configuration.userContentController.removeScriptMessageHandler(forName: "desktop", contentWorld: .page)
     #endif
     web.configuration.userContentController.removeScriptMessageHandler(forName: "lighting")
@@ -126,22 +135,32 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     LampPublisher.shared.detach(webView)
+    #if os(macOS)
     radio.close()
     panel.close()
+    #else
+    webView.reload()
+    #endif
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard trusted(message), message.name == "lighting",
           let body = message.body as? [String: Any] else { return }
+    #if os(iOS)
+    MobileSession.shared.handle(body, from: self)
+    #else
     let input = body["channel"] as? String == "panel"
     (input ? panel : radio).handle(body)
+    #endif
   }
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     if action.targetFrame?.isMainFrame == true, action.request.url == home {
       LampPublisher.shared.detach(webView)
+      #if os(macOS)
       radio.close()
       panel.close()
+      #endif
       decisionHandler(.allow)
       return
     }
@@ -337,6 +356,11 @@ extension Controller: WKScriptMessageHandlerWithReply {
                              replyHandler: @escaping (Any?, String?) -> Void) {
     guard trusted(message), let view else { return replyHandler(nil, "Invalid origin") }
     if message.name == "broadcast", let body = message.body as? [String: Any] {
+      #if os(iOS)
+      if body["op"] as? String == "reserve", let seed = body["seq"] as? Int, (0...255).contains(seed) {
+        return replyHandler(["seq": MobileSession.shared.reserveLocal(seed)], nil)
+      }
+      #endif
       return LampPublisher.shared.handle(body, from: view, reply: replyHandler)
     }
     #if os(macOS)

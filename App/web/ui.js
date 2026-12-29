@@ -307,6 +307,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : "";
   }
   function onEvent(e) {
+    if (e.type === "followed") {
+      if (binding && link.bridge && draftOwner === lastPanel && lastPanel &&
+          Object.keys(lastPanel).every((key) => lastPanel[key] === e.value[key])) {
+        const { on, dim, cct } = e.value;
+        applyPanelReceipt({ ...binding.output, on, dim, cct });
+      }
+      return;
+    }
     if (e.type === "found") {
       if ($("nearby")) $("nearby").innerHTML = nearby();
       return;
@@ -453,6 +461,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     stopFollowing();
   }
   function stopFollowing() {
+    if (binding?.native) link.post({ op: "stop" });
     if (binding) link.cancelPublication(binding);
     if (pending?.owner) pending = null;
     binding = lastPanel = draftOwner = null;
@@ -465,7 +474,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const values = input.push(event.bytes);
       for (const value of values) {
         lastPanel = value;
-        if (binding && link.direct) {
+        if (binding?.native) {
+          // The app process already owns delivery, even if this message sat
+          // in a suspended page until the next foreground transition.
+          if (link.direct) {
+            const intents = Luma.rust("panelChanges", { panel: value });
+            supersedeLive(intents);
+            applyDesired(intents);
+          } else {
+            pending = null;
+            draftOwner = value;
+          }
+        } else if (binding && link.direct) {
           directPanel(value);
         } else if (binding) {
           const { on, dim, cct } = value;
@@ -502,6 +522,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     if (page === "devices") render();
   }
+  function applyPanelReceipt(fields) {
+    target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
+    Object.assign(state.light, fields);
+    preferGroupA = false;
+    save();
+    status(
+      link.hasReplies
+        ? t("Panel command acknowledged.", "控制器已收到主控指令。")
+        : t("Sent without a reply.", "已请求发送，暂无回执。"),
+    );
+    if (page === "devices") render();
+    if (page === "lights") {
+      if ($("l-on")) $("l-on").checked = fields.on;
+      reflectSliders(fields);
+    }
+  }
   async function forward() {
     clearTimeout(forwardTimer);
     if (forwarding || busy || !pending) return;
@@ -529,31 +565,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     try {
       const frame = codec.light(fields);
       nextPreview = performance.now() + previewInterval;
+      const source = owner ?? (sample && { preview: true });
       liveWrite = link.hasReplies
-        ? link.request(frame, undefined, undefined, owner)
-        : link.send(frame, owner);
+        ? link.request(frame, undefined, undefined, source)
+        : link.send(frame, source);
       await liveWrite;
       if (link.codec !== codec || (owner && binding !== owner)) return;
       target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
       if (draftOwner !== update) return;
-      if (owner) {
-        Object.assign(state.light, fields);
-        preferGroupA = false;
-        save();
-      }
+      if (owner) return applyPanelReceipt(fields);
       status(
         link.hasReplies
           ? t("Controller acknowledged the command.", "控制器已收到指令。")
           : t("Sent without a reply.", "已请求发送，暂无回执。"),
       );
-      // Never replace the range element under a moving finger on slider ACK.
-      if (owner && page === "devices") render();
-      if (owner && page === "lights") {
-        if ($("l-on")) $("l-on").checked = fields.on;
-        reflectSliders(fields);
-      }
     } catch (error) {
-      if (link.codec !== codec) return;
+      if (link.codec !== codec || error.message === "Superseded") return;
       if (owner && binding === owner) {
         stopFollowing();
         panelIssue = explain(error);
@@ -703,9 +730,26 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         input.discardPartial();
         binding = {
           codec: link.codec,
+          native: window.lumaNativeFollow && link.kind === "ble",
           panelGeneration: panel.generation,
           output: { mask, gid, mode },
         };
+        if (binding.native) {
+          link.post({
+            op: "follow",
+            panelConnection: panel.connection,
+            route: {
+              panelGroup,
+              direct: link.direct,
+              output: link.direct ? { id: emitter.id, group: emitter.group } : binding.output,
+              seq: emitter.seq,
+              scope: link.codec.scope ?? "include",
+              replies: link.hasReplies,
+              detected: link.detected,
+              status: link.status,
+            },
+          });
+        }
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
       }
@@ -821,7 +865,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             const requested = nextChange(job);
             const slot = shared
               ? await shared.reserve(emitter.seq, job.ticket)
-              : null;
+              : window.lumaNativeFollow && !link.viaRelay
+                ? await Lighting.radio("reserve", null, { seq: emitter.seq })
+                : null;
             let reservation = slot?.publication;
             const cancel = reservation
               ? () => {
@@ -862,12 +908,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               submittedDeadline = expiresAt;
               await link.publish(
                 emitter.packet(intent, slot?.seq, job.test),
-                { expiresAt, publication: slot?.publication },
+                {
+                  expiresAt, publication: slot?.publication,
+                  ...(window.lumaNativeFollow && (sample || intent.command === "off")
+                    ? { liveField: intent.command } : {}),
+                },
                 job.owner ?? job.ticket?.owner,
                 cancel,
               );
             } catch (error) {
               cancel?.();
+              if (error.message === "Superseded") return;
               // A desktop write can expire while waiting for the adapter.
               // Never replay it, but keep newer input on this same binding.
               if (
@@ -902,6 +953,26 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     transmitting = false;
   }
+  function supersedeLive(intents) {
+    const replaces = ({ intent }) =>
+      intents.some(
+        (i) => i.command === "off" || i.command === intent.command,
+      );
+    for (let n = jobs.length - 1; n >= 0; n--) {
+      const job = jobs[n];
+      if (!job.live || job.codec !== link.codec) break;
+      job.changes = job.changes.filter((change) => !replaces(change));
+      if (job.active?.cancel && replaces(job.active)) {
+        // Windows can still revoke a submitted packet waiting for radio.
+        job.active.superseded = true;
+        job.active.cancel();
+      }
+      if (!job.changes.length && n > 0) {
+        jobs.splice(n, 1);
+        job.resolve();
+      }
+    }
+  }
   function transmit(
     intents,
     { owner, sample, test, ticket, expiresAt = Date.now() + 8000 } = {},
@@ -932,24 +1003,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         intents[0].value === tail.active.intent.value
       )
         return Promise.resolve();
-      const replaces = ({ intent }) =>
-        intents.some(
-          (i) => i.command === "off" || i.command === intent.command,
-        );
-      for (let n = jobs.length - 1; n >= 0; n--) {
-        const job = jobs[n];
-        if (!job.live || job.codec !== link.codec) break;
-        job.changes = job.changes.filter((change) => !replaces(change));
-        if (job.active?.cancel && replaces(job.active)) {
-          // Windows can still revoke a submitted packet waiting for radio.
-          job.active.superseded = true;
-          job.active.cancel();
-        }
-        if (!job.changes.length && n > 0) {
-          jobs.splice(n, 1);
-          job.resolve();
-        }
-      }
+      supersedeLive(intents);
       const last = jobs.at(-1);
       if (
         live &&
@@ -2706,7 +2760,41 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const id = button?.dataset.action;
     if (id) action(id).catch((error) => toast(explain(error)));
   });
+  if (window.lumaNativeFollow) {
+    const deliver = window.lumaEvent;
+    window.lumaEvent = (event) => {
+      if (event.type === "followStopped") {
+        stopFollowing();
+        render();
+        return;
+      }
+      if (event.type !== "resumed") return deliver(event);
+      if (binding || panel.kind !== "idle" || link.kind !== "idle") return;
+      const { route } = event;
+      if (route.direct && (!emitter.known || route.output.group !== emitter.group ||
+          route.output.id.join() !== emitter.id.join())) {
+        link.post({ op: "stop" });
+        return;
+      }
+      Object.assign(panel, {
+        connection: event.panelConnection, kind: "ble", profile: "Panel", ready: true,
+      });
+      Object.assign(link, {
+        connection: event.connection, kind: "ble", ready: true,
+        profile: route.direct ? "Direct" : "Bridge", hasReplies: route.replies, writeEvents: true,
+        detected: route.detected, status: route.status,
+      });
+      if (route.direct) link.codec = {};
+      else link.setCodec(route.scope);
+      panelGroup = route.panelGroup;
+      input.reset(panelGroup);
+      binding = { codec: link.codec, native: true, output: route.output };
+      render();
+    };
+    link.post({ op: "resume" });
+  }
   window.addEventListener("pagehide", () => {
+    if (binding?.native) return;
     stopFollowing();
     panel.close();
     link.close();

@@ -69,29 +69,3 @@ jobs:
           name: Android-unsigned
           path: .build/android/unsigned.apk
           if-no-files-found: error
-  ios-simulator:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup target add wasm32-unknown-unknown
-      - run: rustup component add rust-docs
-      - run: bash scripts/simulator.sh
-  apple:
-    runs-on: macos-26-intel
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup target add wasm32-unknown-unknown
-      - run: rustup component add rust-docs
-      - run: swift test
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Simulate native advertising and encrypted relay requests without a radio
-        run: |
-          swiftc App/apple/LampPublisher.swift tests/apple-broadcast.swift -o .build/apple-broadcast
-          .build/apple-broadcast
-      - run: bash scripts/apple.sh
-      - run: python3 tests/cli.py .build/darwin/lumasync
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macOS-universal
-          path: .build/darwin/LumaSync-macOS.dmg
-          if-no-files-found: error

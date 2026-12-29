@@ -115,10 +115,20 @@ Use JDK 21, the Android SDK platform 35 and build tools 35.0.0, Bash and zip. Se
 
 ### Apple
 
+On iOS, select a handheld, choose a bridge or confirmed lamp via the computer relay, then enable following. The two connections use the [Core Bluetooth central background mode](https://developer.apple.com/library/archive/documentation/NetworkingInternetWeb/Conceptual/CoreBluetooth_concepts/CoreBluetoothBackgroundProcessingForIOSApps/PerformingTasksWhileYourAppIsInTheBackground.html). Both are GATT clients. For background or lock-screen use, select **Pair via computer** or a GATT controller. Experimental on-phone UUID advertising and its handheld binding end when leaving the foreground. Scans specify the selected service, including `FEC0` for handheld input. The system controls wake timing and may suspend the app between events. Force-quitting, turning Bluetooth off or losing the handheld can end the session.
+
+The app delegate recreates the two managers using separate restoration identifiers. An active binding stores the system's opaque peripheral identifiers, GATT configuration, route and input history in local preferences. A restored handheld must match the selected peripheral. The app reattaches delegates and subscriptions before forwarding new input. The in-process JavaScriptCore context shares the stream parser with the page and uses a native build of the Rust core. A suspended or reloaded page never resends panel events. The app reserves one lamp sequence across manual and followed writes.
+
+A temporary relay loss triggers an immediate connection to the same peripheral and up to three delayed retries. A fresh selected event can restart attempts. The relay must complete the encrypted handshake again before queued fields can drain. Each retains its original eight-second deadline. Already submitted writes, partial packets and pending commands are never restored from disk. Pause, a group change or disconnecting the session clears pending follow commands and the saved binding.
+
+Install the iOS Rust targets before building. The Xcode build phase selects the appropriate native library for each architecture. Run the Apple checks locally on a Mac. The packaging script simulates advertising and encrypted relay requests, then tests background following with JavaScriptCore and the Rust library. These tests use no physical radio.
+
 After generating the assets, open `App/apple/LumaSync.xcodeproj`, select the LumaSync scheme, set your personal team for your own device and run. The minimum targets are iOS 17 and macOS 14. Personal deployment may require your own unique bundle identifier. No iOS package is published.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+swift test
 bash scripts/apple.sh
 python3 tests/cli.py .build/darwin/lumasync
 bash scripts/simulator.sh
