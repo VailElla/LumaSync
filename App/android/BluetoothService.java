@@ -436,7 +436,7 @@ public final class BluetoothService extends Service {
             int generation = recovery.ready();
             if (wake != null && wake.isHeld()) wake.release();
             retrying = false;
-            emit("ready", "detected", inspecting, "generation", generation);
+            emit("ready", "detected", inspecting, "generation", generation, "writeEvents", true);
             updateService();
         }
         private void withGatt(BluetoothGatt g, Runnable fn) {
@@ -498,10 +498,14 @@ public final class BluetoothService extends Service {
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c) {
             byte[] data=c.getValue().clone();
-            withGatt(g,()->{if(c==reader && !retrying) {awake(10000); emit("data","hex",hex(data));}});
+            onCharacteristicChanged(g, c, data);
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data) {
-            withGatt(g,()->{if(c==reader && !retrying) {awake(10000); emit("data","hex",hex(data));}});
+            withGatt(g, () -> {
+                if (c != reader || !recovery.subscribed()) return;
+                awake(10000);
+                emit("data", "hex", hex(data));
+            });
         }
         void write(byte[] data) {
             if(gatt==null || writer==null || writing) {error("GATT unavailable or busy");return;}
@@ -513,7 +517,17 @@ public final class BluetoothService extends Service {
             if (!writing) lost();
         }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status) {
-            withGatt(g,()->{writing=false;if(status!=0)lost();else emit("notice","text","GATT · written");});
+            withGatt(g,()->{writing=false;if(status!=0)lost();else emit("written");});
+        }
+        // Match the Windows publisher and relay. The complete AD element
+        // includes a four-byte header before the manufacturer payload.
+        private int repeatMillis(byte command) {
+            switch (command) {
+                case 0x10: return 1200;
+                case 0x43:
+                case 0x46: return 120;
+                default: return 350;
+            }
         }
         void advertise(byte[] data) {
             if(!beacon || advertiser==null || data.length!=20 || data[0]!=19 || data[1]!=-1 || data[2]!=78 || data[3]!=0) {
@@ -532,7 +546,7 @@ public final class BluetoothService extends Service {
                             advertising=null;
                             emit("published");
                         } catch (RuntimeException e) {error("Advertising failed");}
-                    }, data[14]==0x10 ? 1200 : 350);
+                    }, repeatMillis(data[14]));
                 }
                 @Override public void onStartFailure(int code){if(advertising==this)error("Advertising failed");}
             };

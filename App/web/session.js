@@ -61,6 +61,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.timer = setTimeout(() => this.sync(), ms);
     }
     save() {
+      // A sustained sweep must not keep deferring the sharing heartbeat.
+      if (this.changed) return;
       this.changed = true;
       this.schedule();
     }

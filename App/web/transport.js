@@ -150,6 +150,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.listeners = null;
       clearTimeout(this.timer);
       this.pending?.fail(Error("Disconnected"));
+      this.nativeWrite?.fail(Error("Disconnected"));
+      this.writeEvents = false;
       this.kind = "idle";
       this.detected = false;
       this.ready = false;
@@ -198,6 +200,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.generation = undefined;
         this.connecting = this.reconnecting = true;
         this.pending?.fail(Error("Disconnected"));
+        this.nativeWrite?.fail(Error("Disconnected"));
         this.keys.clear();
         this.status = null;
         if (this.profile === "Bridge") this.setCodec(this.codec.scope);
@@ -212,6 +215,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       }
       if (e.type === "discarded") {
         this.pending?.fail(Error("Connection changed"));
+        this.nativeWrite?.fail(Error("Connection changed"));
+        return;
+      }
+      if (e.type === "written") {
+        this.nativeWrite?.accept();
         return;
       }
       if (e.type === "published") {
@@ -229,6 +237,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         clearTimeout(this.timer);
         this.generation = e.generation;
         this.ready = true;
+        this.writeEvents = !!e.writeEvents;
         this.scanning = this.connecting = this.reconnecting = false;
       }
       if (e.type === "scanEnd") this.scanning = false;
@@ -278,14 +287,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           callback(value);
           settle(callback === resolve);
         };
+        // A peripheral notification can beat the platform write callback.
+        // Wait for both before handing the characteristic to another writer.
+        let sent = false,
+          response;
         const request = (this.pending = {
           done,
           fail: (error) => finish(reject, error),
           accept: (reply) => {
             if (query) {
               if (reply.cmd !== 185 || !reply.info) return;
-              this.status = reply.info;
             } else if (!reply.ack || reply.cmd !== frame[1]) return;
+            if (!sent) {
+              response ??= reply;
+              return;
+            }
+            if (query) this.status = reply.info;
             finish(resolve, reply);
           },
         });
@@ -294,7 +311,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           timeout,
         );
         this.send(frame, source).then(() => {
-          if (this.pending === request) written?.();
+          if (this.pending !== request) return;
+          sent = true;
+          written?.();
+          if (response) request.accept(response);
         }, request.fail);
       });
     }
@@ -561,15 +581,36 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (this.kind === "ble" && frame.length > 20)
         throw Error("Maximum 20 bytes per write");
       if (this.native) {
-        this.post({
+        const message = {
           op: this.profile === "E" ? "advertise" : "write",
           hex: hex(frame),
           ...(window.AndroidBridge && {
             generation: this.generation,
             panelGeneration: source?.panelGeneration,
           }),
+        };
+        if (!this.bridge || !this.writeEvents) return this.post(message);
+        if (this.nativeWrite) throw Error("GATT busy");
+        return new Promise((resolve, reject) => {
+          const finish = (callback, value) => {
+            clearTimeout(timer);
+            this.nativeWrite = null;
+            callback(value);
+          };
+          const timer = setTimeout(
+            () => this.event({ type: "error", text: "GATT write timed out" }),
+            3000,
+          );
+          this.nativeWrite = {
+            accept: () => finish(resolve),
+            fail: (error) => finish(reject, error),
+          };
+          try {
+            this.post(message);
+          } catch (error) {
+            this.nativeWrite.fail(error);
+          }
         });
-        return;
       }
       this.busy = true;
       try {

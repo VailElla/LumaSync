@@ -31,6 +31,7 @@ public final class GattRecoveryTest implements GattRecovery.Driver {
     public static void main(String[] args) {
         GattRecoveryTest panel = new GattRecoveryTest();
         GattRecoveryTest light = new GattRecoveryTest();
+        assert !panel.recovery.subscribed();
         panel.recovery.lost(); // No retry of a failed initial selection.
         assert panel.task == null && panel.failures == 1;
         int original = panel.recovery.ready();
@@ -40,12 +41,14 @@ public final class GattRecoveryTest implements GattRecovery.Driver {
         assert !panel.recovery.accepts(original) && light.recovery.accepts(output);
         panel.recovery.lost();
         panel.advance(1000);
+        assert !panel.recovery.subscribed() && light.recovery.subscribed();
         assert !panel.recovery.accepts(original);
         assert panel.attempts == 1 && panel.interruptions == 1;
         assert light.attempts == 0 && light.task == null;
         panel.recovery.lost(); // Service discovery timed out.
         panel.advance(2000);
         int recovered = panel.recovery.ready(); // CCCD accepted. Reset backoff.
+        assert panel.recovery.subscribed();
         assert panel.recovery.accepts(recovered) && !panel.recovery.accepts(original);
         assert light.recovery.accepts(output);
         panel.recovery.lost();

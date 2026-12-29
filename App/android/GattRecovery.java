@@ -28,9 +28,9 @@ final class GattRecovery {
 
     // A selection survives recovery, but a write queued by the WebView
     // belongs only to the GATT subscription that produced it.
-    boolean accepts(int id) {
-        return established && retries == 0 && generation == id;
-    }
+    boolean subscribed() { return established && retries == 0; }
+
+    boolean accepts(int id) { return subscribed() && generation == id; }
 
     void reset() {
         if (pending != null) driver.cancel(pending);
