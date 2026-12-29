@@ -126,6 +126,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
   }
 
+  func superseded(_ publication: String) {
+    emit(["type": "superseded", "publication": publication])
+  }
+
   func wake() {
     if ready { drain() }
     else if restoring == nil, reconnecting, selected?.state == .disconnected {
@@ -170,7 +174,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     writeTicket += 1
     let ticket = writeTicket
     selected.writeValue(Data(bytes), for: writer, type: mode)
-    if !waitingForAck { _ = session.written() }
+    if !waitingForAck { completeWrite() }
     DispatchQueue.main.asyncAfter(deadline: .now() + (relay ? 6 : 3)) { [weak self] in
       guard let self, self.writeTicket == ticket, self.session.busy else { return }
       if self.relay && self.session.following { self.reconnect() }
@@ -179,8 +183,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     if !session.busy { DispatchQueue.main.async { [weak self] in self?.drain() } }
   }
 
-  func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
-    if peripheral === selected { drain() }
+  private func completeWrite() {
+    if let event = session.written() {
+      emit(["type": event, "publication": publication])
+    }
   }
   #endif
 
@@ -251,7 +257,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       return
     }
     #endif
-    emit(["type": "ready", "detected": inspecting])
+    emit(["type": "ready", "detected": inspecting, "writeEvents": writer != nil])
   }
 
   private func receive(_ bytes: Data) {
@@ -349,7 +355,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       if relay || bridge || inspecting {
         let expiry = (body["expiresAt"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 * 1000 + 3000
         session.manual(bytes, relay: relay, scope: scope, replies: notifyID != nil,
-                       expiry: expiry, publication: body["publication"] as? String ?? "")
+                       expiry: expiry, publication: body["publication"] as? String ?? "",
+                       field: body["liveField"] as? String ?? "")
         if mayQueue { wake() }
         return
       }
@@ -366,6 +373,9 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       }
       waitingForAck = mode == .withResponse
       selected.writeValue(bytes, for: writer, type: mode)
+      if mode == .withoutResponse && selected.canSendWriteWithoutResponse {
+        emit(["type": "written"])
+      }
     default: fail("Unsupported transport operation")
     }
   }
@@ -521,13 +531,21 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     receive(data)
   }
 
+  func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+    guard peripheral === selected, writer?.properties.contains(.write) == false else { return }
+    #if os(iOS)
+    if bridge || inspecting { return drain() }
+    #endif
+    emit(["type": "written"])
+  }
+
   func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
     guard peripheral === selected, characteristic === writer else { return }
     waitingForAck = false
     #if os(iOS)
     if error != nil && relay && session.following { return reconnect() }
     if error == nil && ready && (relay || bridge || inspecting) {
-      if session.written() { emit(["type": "published", "publication": publication]) }
+      completeWrite()
       return drain()
     }
     #endif
@@ -535,6 +553,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     if relay {
       if ready { emit(["type": "published"]) }
       else { connected() }
+    } else {
+      emit(["type": "written"])
     }
   }
 }

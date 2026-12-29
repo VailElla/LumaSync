@@ -118,7 +118,12 @@ final class MobileSession {
     let changed = engine.call("panel", Array(bytes))?.toBool() == true
     guard following else { return }
     save()
-    if changed { output.wake() }
+    if changed {
+      if let value = engine.call("takeSuperseded"), value.isString {
+        output.superseded(value.toString())
+      }
+      output.wake()
+    }
   }
 
   func lostOutput() {
@@ -126,8 +131,9 @@ final class MobileSession {
     controller?.emit(["type": "interrupted", "connection": output.generation])
   }
 
-  func manual(_ bytes: Data, relay: Bool, scope: String, replies: Bool, expiry: Double, publication: String) {
-    engine.call("manual", Array(bytes), relay, scope, replies, expiry, publication)
+  func manual(_ bytes: Data, relay: Bool, scope: String, replies: Bool,
+              expiry: Double, publication: String, field: String) {
+    engine.call("manual", Array(bytes), relay, scope, replies, expiry, publication, field)
     output.drain()
   }
 
@@ -140,9 +146,9 @@ final class MobileSession {
 
   var busy: Bool { engine.busy }
   func discardUnsent() { engine.call("discardUnsent") }
-  func written() -> Bool {
+  func written() -> String? {
     defer { reportReceipt() }
-    return engine.call("written")?.toBool() == true
+    return engine.writeEvent()
   }
   func response(_ data: Data) -> Bool {
     defer { reportReceipt() }
@@ -217,6 +223,12 @@ final class FollowEngine {
 
   @discardableResult func call(_ method: String, _ args: Any...) -> JSValue? {
     instance.invokeMethod(method, withArguments: args)
+  }
+  // The page waits for its own GATT completion in addition to any controller ACK.
+  func writeEvent() -> String? {
+    let manual = instance.forProperty("flight")?.forProperty("manual")?.toBool() == true
+    let published = call("written")?.toBool() == true
+    return manual ? (published ? "published" : "written") : nil
   }
   var route: [String: Any]? { instance.forProperty("route")?.toDictionary() as? [String: Any] }
   var busy: Bool { instance.forProperty("flight")?.isObject == true }

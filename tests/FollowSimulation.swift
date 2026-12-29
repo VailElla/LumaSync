@@ -40,7 +40,20 @@ import Foundation
     restored.call("panel", off, 107)
     let power = restored.call("next", 108)!.toDictionary()!["bytes"] as! [UInt8]
     precondition(power[14] == 66)
-    precondition(!restored.call("written")!.toBool() && !restored.busy)
+    precondition(restored.writeEvent() == nil && !restored.busy)
+    restored.call("manual", power, true, "include", false, 8000, "relay", "")
+    precondition(restored.call("next", 109)!.isObject)
+    precondition(restored.writeEvent() == "published" && !restored.busy)
+    let bridge = FollowEngine(resources: resources)
+    let frame: [UInt8] = [240, 177, 6, 64, 10, 1, 5, 46, 1, 50]
+    for replies in [true, false] {
+      bridge.call("manual", frame, false, "include", replies, 8000, "", "")
+      precondition(bridge.call("next", 110)!.isObject)
+      if replies {
+        precondition(bridge.call("response", [240, 177])!.toBool() && bridge.busy)
+      }
+      precondition(bridge.writeEvent() == "written" && !bridge.busy)
+    }
     print("App-process follow simulation passed")
   }
 }

@@ -51,10 +51,7 @@ globalThis.Follow = class {
       const expires = now + 8000;
       if (route.direct) {
         for (const intent of Luma.rust("panelChanges", { panel: value })) {
-          const barrier = this.jobs.findLastIndex((item) => item.manual);
-          this.jobs = this.jobs.filter((item, i) =>
-            i <= barrier || (intent.command !== "off" && item.intent.command !== intent.command),
-          );
+          this.supersede(intent.command);
           this.jobs.push({ intent, expires });
         }
       } else {
@@ -62,16 +59,37 @@ globalThis.Follow = class {
         const bytes = new Wire.SerialBridgeV1(route.scope).light({
           ...route.output, on, dim, cct,
         });
-        this.jobs = this.jobs.filter((item) => item.manual);
+        this.supersede("snapshot");
         this.jobs.push({ bytes, value, expires, replies: route.replies, scope: route.scope });
       }
     }
     return values.length > 0;
   }
-  manual(bytes, direct, scope, replies, expires, publication) {
-    if (!direct && bytes[1] === 177)
+  // One page request can be waiting behind a native write or a reconnect.
+  // Keep explicit actions ordered and never recall a submitted ATT write.
+  supersede(field) {
+    const barrier = this.jobs.findLastIndex((item) => item.manual && !item.field);
+    this.jobs = this.jobs.filter((item, i) => {
+      if (i <= barrier) return true;
+      const previous = item.field || item.intent?.command || "snapshot";
+      if (field !== "off" && previous !== field) return true;
+      if (item.manual) this.superseded = item.publication;
+      return false;
+    });
+  }
+  takeSuperseded() {
+    const publication = this.superseded;
+    this.superseded = undefined;
+    return publication;
+  }
+  manual(bytes, direct, scope, replies, expires, publication, field) {
+    if (field) this.supersede(field);
+    else if (!direct && bytes[1] === 177)
       this.jobs = this.jobs.filter((item) => item.manual);
-    this.jobs.push({ bytes, direct, scope, replies, expires, publication, manual: true });
+    this.jobs.push({
+      bytes, direct, scope, replies, expires, publication, manual: true,
+      field: field === "off" ? undefined : field,
+    });
   }
   cancel(publication) {
     if (publication) this.jobs = this.jobs.filter((item) => item.publication !== publication);

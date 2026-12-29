@@ -119,3 +119,37 @@ test("bridge writes use the chosen scope and wait for both GATT and controller A
     assert.equal(f.next(8), undefined);
   }
 });
+
+test("iOS coalesces live edits in both directions while the relay reconnects", () => {
+  const f = new Follow();
+  f.bind(direct);
+  f.panel(all, 1);
+  const packet = f.next(2).bytes;
+  f.lost();
+  f.manual(packet, true, "include", false, 8003, "slider", "dim");
+  assert.equal(f.next(4).bytes[14], 70);
+  f.written();
+  assert.equal(f.next(5).publication, "slider");
+  f.written();
+  f.manual(packet, true, "include", false, 8006, "older", "dim");
+  f.panel(off, 7);
+  assert.equal(f.takeSuperseded(), "older");
+  assert.equal(f.takeSuperseded(), undefined);
+  assert.equal(f.next(8).bytes[14], 66);
+  f.written();
+  assert.equal(f.next(9), undefined);
+});
+
+test("a new controller snapshot drops a queued slider without consuming its ACK", () => {
+  const f = new Follow();
+  const output = { mask: 64, gid: 10, mode: 1 };
+  f.bind({ direct: false, output, scope: "include", panelGroup: 10, replies: true });
+  f.panel(temp, 1);
+  const frame = f.next(2).bytes;
+  f.manual(frame, false, "include", true, 3003, "", "snapshot");
+  f.panel(dim, 4);
+  assert.equal(f.takeSuperseded(), "");
+  f.written();
+  assert.equal(f.response([240, 177]), false);
+  assert.equal(f.next(5).bytes[6], 52);
+});

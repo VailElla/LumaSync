@@ -197,10 +197,10 @@ test("a dial turn after the manual click follows the queued manual write", async
   assert.equal(await ui.page.locator("#l-on").isChecked(), false);
 });
 
-test("older panel replies cannot replace a newer unsent draft", async (t) => {
+test("older panel replies cannot replace a newer live slider target", async (t) => {
   const ui = await editWhileFollowing(t);
   await ui.emit("light", "F0B1");
-  assert.equal((await ui.writes())[2][6], 52);
+  assert.equal((await ui.writes())[2][6], 77);
   assert.equal(await ui.slider.inputValue(), "77");
   await ui.emit("light", "F0B1");
   assert.equal(await ui.slider.inputValue(), "77");
@@ -458,4 +458,59 @@ test("Settings offers feedback and Star links without replacing the studio", asy
       assert.match(await link.getAttribute("rel"), /\bnoreferrer\b/);
     }
   }
+});
+
+test("a controller drag sends before release, coalesces while awaiting ACK and keeps zero", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.page.locator("#l-on").check();
+  await ui.page.evaluate(() => {
+    window.preview = (id, value, final = false) => {
+      const el = document.getElementById("l-" + id);
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      if (final) el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    preview("dim", 1);
+    preview("dim", 9);
+    preview("dim", 100);
+  });
+  assert.deepEqual((await ui.writes())[1].slice(3, 8), [64, 10, 1, 1, 46]);
+  assert.equal((await ui.writes()).length, 2);
+  await ui.emit("light", "F0B1");
+  await ui.page.waitForFunction(() => writes.length === 3);
+  assert.equal((await ui.writes())[2][6], 100);
+  await ui.page.evaluate(() => {
+    preview("dim", 0, true);
+    preview("cct", 27);
+    preview("cct", 65, true);
+  });
+  await ui.emit("light", "F0B1");
+  assert.deepEqual((await ui.writes())[3].slice(3, 8), [64, 10, 1, 0, 65]);
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes()).length, 4);
+  assert.equal(await ui.page.locator("#l-dim").inputValue(), "0");
+});
+
+test("loading another output's scene discards the previous slider queue", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.click("scenes");
+  await ui.page.locator("#scene").fill("Group A");
+  await ui.click("save");
+  await ui.page.locator("#confirm").click();
+  await ui.click("lights");
+  await ui.page.locator("#panel details summary").first().click();
+  await ui.page.locator("#l-gid").fill("11");
+  const slider = ui.page.locator("#l-dim");
+  await slider.fill("60");
+  await slider.fill("90");
+  assert.equal((await ui.writes())[1][4], 11);
+  await ui.click("scenes");
+  await ui.click("load-0");
+  assert.equal(await ui.page.locator("#l-gid").inputValue(), "10");
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes()).length, 2);
 });

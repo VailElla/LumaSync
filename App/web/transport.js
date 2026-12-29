@@ -149,6 +149,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.listeners = null;
       clearTimeout(this.timer);
       this.pending?.fail(Error("Disconnected"));
+      this.nativeWrite?.fail(Error("Disconnected"));
+      this.writeEvents = false;
       this.kind = "idle";
       this.detected = false;
       this.ready = false;
@@ -196,6 +198,16 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.onEvent({ ...e, name });
         return;
       }
+      if (e.type === "written") {
+        this.nativeWrite?.accept();
+        return;
+      }
+      if (e.type === "superseded") {
+        if (this.direct && e.publication !== this.pending?.publication) return;
+        this.nativeWrite?.fail(Error("Superseded"));
+        this.pending?.fail(Error("Superseded"));
+        return;
+      }
       if (e.type === "interrupted") {
         this.pending?.fail(Error("Disconnected"));
         return;
@@ -217,6 +229,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }
         clearTimeout(this.timer);
         this.ready = true;
+        this.writeEvents = !!e.writeEvents;
         this.scanning = this.connecting = false;
       }
       if (e.type === "scanEnd") this.scanning = false;
@@ -248,7 +261,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     // The controller can acknowledge a command without confirming actual light output.
     // Keep just one unlabelled ACK in flight across the UI and the desktop CLI.
-    request(frame, timeout = 3000, written) {
+    request(frame, timeout = 3000, written, preview = false) {
       if (!this.bridge || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
       // An unsolicited or partially buffered B9 cannot complete a fresh query.
@@ -266,14 +279,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           callback(value);
           settle(callback === resolve);
         };
+        // A peripheral notification can beat the platform write callback.
+        // Wait for both before handing the characteristic to another writer.
+        let sent = false,
+          response;
         const request = (this.pending = {
           done,
           fail: (error) => finish(reject, error),
           accept: (reply) => {
             if (query) {
               if (reply.cmd !== 185 || !reply.info) return;
-              this.status = reply.info;
             } else if (!reply.ack || reply.cmd !== frame[1]) return;
+            if (!sent) {
+              response ??= reply;
+              return;
+            }
+            if (query) this.status = reply.info;
             finish(resolve, reply);
           },
         });
@@ -281,8 +302,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           () => request.fail(Error("No controller reply")),
           timeout,
         );
-        this.send(frame).then(() => {
-          if (this.pending === request) written?.();
+        this.send(frame, preview).then(() => {
+          if (this.pending !== request) return;
+          sent = true;
+          written?.();
+          if (response) request.accept(response);
         }, request.fail);
       });
     }
@@ -339,7 +363,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               op: viaRelay ? "write" : "advertise",
               hex: hex(packet),
               expiresAt: guard.expiresAt,
-              ...(publication ? { publication } : {}),
+              ...(publication ? { publication, liveField: guard.liveField } : {}),
             });
           } catch (error) {
             tx.fail(error);
@@ -546,7 +570,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.connectingNow();
       this.post({ op: "select", id });
     }
-    async send(frame) {
+    async send(frame, preview = false) {
       if (this.profile === "Panel" || !this.ready || this.busy)
         throw Error("Device unavailable or busy");
       if (this.profile === "Bridge") {
@@ -558,11 +582,33 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (this.kind === "ble" && frame.length > 20)
         throw Error("Maximum 20 bytes per write");
       if (this.native) {
-        this.post({
+        const message = {
           op: this.profile === "E" ? "advertise" : "write",
           hex: hex(frame),
+          ...(window.lumaNativeFollow && preview ? { liveField: "snapshot" } : {}),
+        };
+        if (!this.bridge || !this.writeEvents) return this.post(message);
+        if (this.nativeWrite) throw Error("GATT busy");
+        return new Promise((resolve, reject) => {
+          const finish = (callback, value) => {
+            clearTimeout(timer);
+            this.nativeWrite = null;
+            callback(value);
+          };
+          const timer = setTimeout(
+            () => this.event({ type: "error", text: "GATT write timed out" }),
+            3000,
+          );
+          this.nativeWrite = {
+            accept: () => finish(resolve),
+            fail: (error) => finish(reject, error),
+          };
+          try {
+            this.post(message);
+          } catch (error) {
+            this.nativeWrite.fail(error);
+          }
         });
-        return;
       }
       this.busy = true;
       try {

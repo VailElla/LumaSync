@@ -132,6 +132,17 @@ fn publication_active(file: &Path, id: &str, seq: u8) -> bool {
         .is_ok_and(|active| active == true)
 }
 
+// Both the local sender and the encrypted relay hold the radio until the
+// repeat window ends. A dial update must leave room for the next sample.
+#[cfg(any(windows, test))]
+fn repeat_ms(command: u8) -> u64 {
+    match command {
+        0x10 => 1200,
+        0x43 | 0x46 => 120,
+        _ => 350,
+    }
+}
+
 // Local output and the Bluetooth relay share one transmitter. Checking before
 // locking alone would let a queued command outlive its sender.
 #[cfg(any(windows, test))]
@@ -232,18 +243,19 @@ mod radio {
         let result = (|| {
             let start = Instant::now();
             while publisher.Status()? != TxState::Started {
-                if !valid()
-                    || publisher.Status()? == TxState::Aborted
+                if !valid() {
+                    return Err(error("Delivery expired or disconnected"));
+                }
+                if publisher.Status()? == TxState::Aborted
                     || start.elapsed() > Duration::from_secs(3)
                 {
                     return Err(error("Bluetooth advertising failed to start"));
                 }
-                sleep(Duration::from_millis(25));
+                sleep(Duration::from_millis(10));
             }
             // Repeats carry the same sequence. A pairing request spans a
             // longer interval so that a lamp booting now can hear it.
-            let duration = if data[10] == 0x10 { 1200 } else { 350 };
-            sleep(Duration::from_millis(duration));
+            sleep(Duration::from_millis(repeat_ms(data[10])));
             if publisher.Status()? != TxState::Started {
                 return Err(error("Bluetooth advertising interrupted"));
             }
@@ -393,6 +405,17 @@ mod radio {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn live_fields_release_the_radio_early_but_power_and_pairing_keep_their_windows() {
+        for command in [0x43, 0x46] {
+            assert_eq!(super::repeat_ms(command), 120);
+        }
+        for command in [0x41, 0x42] {
+            assert_eq!(super::repeat_ms(command), 350);
+        }
+        assert_eq!(super::repeat_ms(0x10), 1200);
+    }
+
     use super::radio_slot;
     use std::sync::{
         atomic::{AtomicBool, Ordering},
