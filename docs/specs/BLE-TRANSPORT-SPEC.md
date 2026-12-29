@@ -95,6 +95,12 @@ Two wire encodings have been observed and MUST be treated as distinct, non-inter
    - **Verified observations (2026-12-18)**: final dim reading `5%` matched repeated decoded frames; CCT endpoints `6500 K` and `4600 K` decoded to `0x46` steps `100` and `50`, matching `2700 + 38 * step`.
    - **Unverified / Open Items**: intermediate sliding values, arithmetic carry-over edge cases, radiometric light-output verification, and direct transmission from embedded trigger modules (unproven; do not assume support).
 
+#### Mobile wire evidence and specification gap (#12, #14)
+
+The independent 2026-12-18 phone observations used the UUIDs in reported order, each represented as a little-endian word. After the first two UUIDs, word 2 is a reference. For the last three words (indices 6, 7 and 8), XOR the high byte with the reference high byte and the low byte with the reference low byte plus 2, 3 and 4 respectively. Only reference low bytes through 251 are covered. The resulting command/value observations were brightness 5 and white-temperature steps 50 and 100. These are readings of the sender's controls.
+
+The observation did **not** recover words 3–5, a pairing exchange, power commands or a rule for choosing the reference. No evidence identifies a writable lamp GATT service, local-name format or 128-bit lamp service. The manufacturer vectors below describe the available command semantics but cannot establish the mobile addressing layout. Keep any proposed extension explicitly experimental and separate from the observations. A round trip on invented addresses can establish internal consistency only.
+
 #### White-light packets
 
 The wire observations below are **interoperability fixtures**, not a claim that a specific lamp received them. A standalone reference encoder was exercised with the invented transmitter ID `12 34 56`, lamp group 1 and sequence 7. It returned 16 manufacturer bytes. An AD element prepends `13 FF 4E 00` (length excluding the length byte, type, and little-endian company ID). A platform advertising API that accepts the company ID separately receives `0x004E` and only the 16 bytes, exactly once.
