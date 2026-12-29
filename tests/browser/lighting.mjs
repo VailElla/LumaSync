@@ -404,6 +404,12 @@ test("phone, tablet and split-view layouts keep controls reachable in both orien
             test("setup");
             document.getElementById("manual").open = true;
             test("manual");
+            if (width <= 440) {
+              const scope = document.getElementById("scope").getBoundingClientRect();
+              const kind = document.getElementById("kind").getBoundingClientRect();
+              if (scope.top < kind.bottom || scope.width < width - 90)
+                reports.manual.push("narrow checksum picker");
+            }
             click("back");
             click("handheld");
             test("panel");
@@ -433,6 +439,44 @@ test("phone, tablet and split-view layouts keep controls reachable in both orien
     await page.close();
   }
   assert.deepEqual(failures, []);
+});
+
+test("874×402 landscape keeps navigation inside the safe area after rotation", async (t) => {
+  const page = await browser.newPage({
+    viewport: { width: 402, height: 874 },
+    isMobile: true,
+    hasTouch: true,
+    locale: "en-US",
+  });
+  t.after(() => page.close());
+  const session = await page.context().newCDPSession(page);
+  const insets = (left, right, bottom) =>
+    session.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { left, right, bottom, top: 0 },
+    });
+  await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
+  await page.locator("nav button").first().waitFor();
+  await page.setViewportSize({ width: 874, height: 402 });
+  for (const left of [0, 62, 0, 62]) {
+    await insets(left, 62, 21);
+    const boxes = await page.evaluate(() => {
+      const rect = (el) => el.getBoundingClientRect().toJSON();
+      return {
+        main: rect(document.querySelector("main")),
+        nav: rect(document.querySelector("nav")),
+        buttons: Array.from(document.querySelectorAll("nav button"), rect),
+      };
+    });
+    const { main, nav, buttons } = boxes;
+    assert.equal(buttons.length, 5);
+    assert.ok(nav.left >= left && nav.right <= main.left);
+    assert.ok(nav.top >= 0 && nav.bottom <= 402 - 21);
+    assert.ok(main.width > 0 && main.right <= 874);
+    for (const button of buttons) {
+      assert.ok(button.left >= left && button.right <= main.left);
+      assert.ok(button.height >= 44 && button.bottom <= 402 - 21);
+    }
+  }
 });
 
 test("Settings offers feedback and Star links without replacing the studio", async (t) => {

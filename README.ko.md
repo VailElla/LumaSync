@@ -18,7 +18,7 @@
 
 ## 처음 연결하기
 
-전원을 켤 때 리모컨과 페어링하는 조명이라면 Windows 또는 Android에서 **Pair at power-on**을 선택하세요. 대상 조명만 켜고 즉시 **Pair**를 누른 다음 밝기를 5%로 조절해 보세요. 밝기가 바뀐 것을 확인한 후 저장하세요. macOS 또는 iOS에서는 먼저 주변 Windows 컴퓨터의 LumaSync에서 **Settings → Start relay**를 선택하고 Apple 기기에서 **Pair via computer**를 누르세요. 사용하는 동안 Windows 앱을 계속 실행해 두세요.
+**Pair at power-on**을 선택하세요. 대상 조명만 켜고 즉시 **Pair**를 누른 다음 밝기를 5%로 조절해 보세요. 밝기가 바뀐 것을 확인한 후 저장하세요. iOS와 macOS의 직접 제어는 실험 기능입니다. 앱을 화면에 열어 두세요. 중계를 사용하려면 근처 Mac 또는 Windows PC에서 **Settings → Start relay**를 선택한 뒤 Apple 기기에서 **Pair via computer**를 누르세요. 컴퓨터의 창은 계속 열어 두세요.
 
 저장한 그룹을 열어 조명을 조절하세요. 다이얼을 사용하려면 LumaFlash로 컨트롤러에 LumaSync 연동용 펌웨어를 설치하고 블루투스를 켜세요. **Link a handheld controller**에서 컨트롤러를 연결하고 그룹을 선택하세요. 컨트롤러에서 모델링 램프의 밝기를 조절해 화면의 값이 바뀌면 **Start following**을 누르고 실제 조명을 확인하세요.
 

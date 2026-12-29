@@ -29,13 +29,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     !native &&
     location.origin === "http://127.0.0.1:43167" &&
     /Win/i.test(navigator.platform);
-  const viaRelay =
+  const apple =
     !!window.webkit?.messageHandlers?.lighting && !window.AndroidBridge;
+  const publisher = apple && window.webkit.messageHandlers.broadcast;
+  const canHost =
+    windows || !!(publisher && window.webkit.messageHandlers.desktop);
   const relay = {
     service: "a0788c80-c6fd-4c57-8d63-482fa2f3b913",
     write: "a0788c81-c6fd-4c57-8d63-482fa2f3b913",
   };
   async function radio(op, packet, guard) {
+    if (publisher) return publisher.postMessage({ op, ...guard });
     if (!windows) throw Error("Advertising unavailable");
     const result = await (
       await fetch("/broadcast", {
@@ -138,6 +142,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ? !!window.webkit?.messageHandlers?.desktop
         : !!navigator.serial;
       this.idle();
+      if (publisher && !canHost && channel === "light")
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden && this.kind === "local")
+            this.event({ type: "closed" });
+        });
     }
     setCodec(scope) {
       this.codec = new SerialBridgeV1(scope);
@@ -158,6 +167,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.profile = this.name = "";
       this.devices = [];
       this.scanning = this.connecting = false;
+    }
+    get viaRelay() {
+      return this.profile === "Direct" && this.kind === "ble";
     }
     get direct() {
       return this.ready && this.profile === "Direct";
@@ -181,7 +193,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const { reader, port, device } = this;
       this.cancelPublication();
       this.keys.clear();
-      if (this.native && this.kind !== "idle") this.post({ op: "close" });
+      if (publisher && this.kind === "local")
+        radio("close", null, { connection: this.connection }).catch(() => {});
+      else if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
       this.idle();
       device?.gatt?.disconnect();
@@ -297,11 +311,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }, request.fail);
       });
     }
-    openTransmitter() {
+    openTransmitter(viaRelay = false) {
       return this.connect({
         kind: viaRelay ? "ble" : "local",
         profile: "Direct",
-        ...relay,
+        ...(viaRelay ? relay : {}),
       });
     }
     cancelPublication(source) {
@@ -336,10 +350,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           () => this.event({ type: "error", text: "Advertising timed out" }),
           9000,
         );
-        if (this.native) {
+        if (publisher && !this.viaRelay) {
+          try {
+            const words = Luma.rust("mobileAdvertisement", { data: packet });
+            radio("publish", null, {
+              connection: this.connection,
+              words,
+              pair: packet[14] === 16,
+              expiresAt: guard.expiresAt,
+            }).then(tx.accept, tx.fail);
+          } catch (error) {
+            tx.fail(error);
+          }
+        } else if (this.native) {
           try {
             this.post({
-              op: viaRelay ? "write" : "advertise",
+              op: this.viaRelay ? "write" : "advertise",
               hex: hex(packet),
               expiresAt: guard.expiresAt,
             });
@@ -383,7 +409,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.kind = kind;
       this.ready = false;
       try {
-        if (this.native) {
+        if (publisher && kind === "local") {
+          await radio("open", null, { connection });
+          if (current()) this.event({ type: "ready" });
+        } else if (this.native) {
           this.post({
             op: kind === "serial" ? "serial" : "scan",
             profile,
@@ -609,7 +638,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     validatedBody,
     Transmitter,
     windows,
-    viaRelay,
+    apple,
+    canHost,
     radio,
     supportsDirect: !!native || windows,
   };

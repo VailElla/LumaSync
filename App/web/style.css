@@ -768,6 +768,21 @@ details[open] summary {
 details .stack {
   gap: 12px;
 }
+/* Give the native checksum picker enough room for its full prompt on phones. */
+#manual .stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+#manual .fields {
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+#manual .field {
+  min-width: 0;
+}
+#manual select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .slider + .slider {
   margin-top: 12px;
 }
@@ -1197,12 +1212,14 @@ dialog {
 }
 @media (max-height: 540px) and (min-width: 540px) and (orientation: landscape) {
   body {
-    grid-template-columns: calc(84px + env(safe-area-inset-left)) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    /* Size the rail from its buttons and inset together during rotation. */
+    display: flex;
+    position: fixed;
+    inset: 0;
+    height: auto;
   }
   aside {
-    grid-column: 1;
-    grid-row: 1;
+    flex: none;
     border-top: 0;
     border-right: 1px solid var(--edge);
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom))
@@ -1210,8 +1227,8 @@ dialog {
     justify-content: safe center;
   }
   main {
-    grid-column: 2;
-    grid-row: 1;
+    flex: 1 1 0;
+    width: auto;
     padding: calc(10px + env(safe-area-inset-top))
       max(16px, env(safe-area-inset-right))
       calc(16px + env(safe-area-inset-bottom)) 16px;
@@ -1222,7 +1239,8 @@ dialog {
     display: none;
   }
   nav {
-    grid-template-columns: 1fr;
+    width: 75px;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
   nav button {

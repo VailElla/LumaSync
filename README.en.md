@@ -18,7 +18,7 @@ Continuous lighting controls for **Windows · Android · iOS · macOS**
 
 ## First connection
 
-For a compatible light that pairs with a remote at power-on, choose **Pair at power-on** on Windows or Android. Switch on only the intended light, tap **Pair**, then try 5% brightness. Save the light only after you see a change. On macOS or iOS, first choose **Settings → Start relay** in LumaSync on a nearby Windows computer, then **Pair via computer** on the Apple device. Keep the Windows app running.
+Choose **Pair at power-on**. Switch on only the intended light, tap **Pair**, then try 5% brightness. Save only after you see a change. Direct control on iOS and macOS is experimental. Keep the app in the foreground. For an optional relay, select **Settings → Start relay** on a nearby Mac or Windows computer and **Pair via computer** on the Apple client. Keep the host window open. Mac uses the same experimental format, Windows uses manufacturer data.
 
 Open a saved group to adjust the light. For dial control, install the LumaSync edition of the handheld firmware using LumaFlash, then turn on the handheld’s Bluetooth. Choose **Link a handheld controller**, connect and select its group. Adjust the modeling light on the handheld. Once the value changes here, choose **Start following** and check the lamp.
 

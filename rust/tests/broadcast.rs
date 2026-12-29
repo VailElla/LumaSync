@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use lumasync::{
-    direct::{manufacturer, Command::*, Output},
+    direct::{decode_mobile, manufacturer, mobile, Command::*, Output},
     wire::{hex, maxim, parse, read_panel},
 };
 
@@ -98,6 +98,65 @@ fn panel_replay_targets_the_lamp_group_and_only_changed_fields() {
 }
 
 #[test]
+fn experimental_uuid_vectors_are_ordered_and_reversible() {
+    // Synthetic fixtures for the proposal, not captured lamp traffic.
+    for (command, expected) in [
+        (Pair, [0xdfff, 0xdefe, 0x3212, 0x7637, 0x2005]),
+        (On, [0x1412, 0x2157, 0x2043, 0x2102, 0x2004]),
+        (Off, [0x1412, 0x2157, 0x2040, 0x2102, 0x2004]),
+        (Dim(5), [0x1412, 0x2157, 0x2041, 0x2002, 0x2001]),
+        (Temperature(4600), [0x1412, 0x2157, 0x2044, 0x1202, 0x2004]),
+        (Temperature(6500), [0x1412, 0x2157, 0x2044, 0x4402, 0x2004]),
+    ] {
+        let packet = LAMP.packet(7, command).unwrap();
+        let list = mobile(&packet).unwrap();
+        assert_eq!(list[..4], [0x004e, 0x807f, 0x2000, 0x0507]);
+        assert_eq!(list[4..], expected);
+        assert_eq!(decode_mobile(list).unwrap(), packet);
+    }
+    for seq in 0..=255 {
+        for command in [
+            Pair,
+            On,
+            Off,
+            Dim(seq % 101),
+            Temperature(2700 + 38 * u16::from(seq % 101)),
+        ] {
+            let packet = LAMP.packet(seq, command).unwrap();
+            assert_eq!(decode_mobile(mobile(&packet).unwrap()).unwrap(), packet);
+        }
+    }
+}
+
+#[test]
+fn uuid_transport_rejects_ambiguous_or_unsupported_input() {
+    let mut packet = LAMP.packet(0, Dim(4)).unwrap();
+    let list = mobile(&packet).unwrap();
+    assert_ne!(list[2], 0x2000); // 4 XOR 0x2004 would duplicate the reference
+
+    // Changing the high bits of both reference and payload preserves the
+    // decoded command, but moves it outside the experimental profile.
+    for mask in [0x1000, 0x3000] {
+        let mut invalid = list;
+        invalid[2] ^= mask;
+        for word in &mut invalid[4..] {
+            *word ^= mask;
+        }
+        assert!(decode_mobile(invalid).is_err());
+    }
+    for (index, value) in [(0, 0), (1, 0), (2, 0x20fc), (3, 0), (5, list[4]), (6, 0xff)] {
+        let mut invalid = list;
+        invalid[index] = value;
+        assert!(decode_mobile(invalid).is_err());
+    }
+    assert!(mobile(&packet[..19]).is_err());
+    packet[18] = 101;
+    assert!(mobile(&packet).is_err());
+    packet[14] = 0xa1;
+    assert!(mobile(&packet).is_err());
+}
+
+#[test]
 fn panel_preserves_every_percent_including_zero_independently_of_power() {
     for level in 0..=100 {
         let mut event = [0xf0, 0xbe, 8, 1, 2, level, 10, 1, level, 46, 2, 0];
@@ -105,6 +164,7 @@ fn panel_preserves_every_percent_including_zero_independently_of_power() {
         let panel = read_panel(&event).unwrap();
         assert_eq!(panel.commands(), [Dim(level)]);
         let packet = LAMP.packet(level, panel.commands()[0]).unwrap();
+        assert_eq!(decode_mobile(mobile(&packet).unwrap()).unwrap(), packet);
         assert_eq!(
             &manufacturer(&packet).unwrap()[10..],
             &[0x43, 0, 1, 0, level, 0]
