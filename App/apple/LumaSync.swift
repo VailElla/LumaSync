@@ -89,6 +89,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     #endif
     let configuration = WKWebViewConfiguration()
     configuration.userContentController.add(self, name: "lighting")
+    configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "broadcast")
     #if os(macOS)
     configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "desktop")
     #else
@@ -117,6 +118,8 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     return web
   }
   func close(_ web: WKWebView) {
+    LampPublisher.shared.detach(web)
+    web.configuration.userContentController.removeScriptMessageHandler(forName: "broadcast", contentWorld: .page)
     view = nil
     #if os(macOS)
     radio.close()
@@ -131,6 +134,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    LampPublisher.shared.detach(webView)
     #if os(macOS)
     radio.close()
     panel.close()
@@ -152,6 +156,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     if action.targetFrame?.isMainFrame == true, action.request.url == home {
+      LampPublisher.shared.detach(webView)
       #if os(macOS)
       radio.close()
       panel.close()
@@ -194,11 +199,11 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard CommandLine.arguments.contains("--self-test") else { return }
     var finalPage = "devices"
+    let landscape = CommandLine.arguments.contains("--landscape")
     #if targetEnvironment(simulator)
     finalPage = ["lights","timeline","scenes","settings","setup","handheld"].first {
       CommandLine.arguments.contains("--show-" + $0)
     } ?? "devices"
-    let landscape = CommandLine.arguments.contains("--landscape")
     if let scene = webView.window?.windowScene {
       scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeLeft : .portrait)) {
         print("Simulator orientation request: \($0.localizedDescription)")
@@ -206,11 +211,48 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     }
     #endif
     let script = """
-      (() => {
+      (async () => {
         const click = id => document.querySelector('[data-action="'+id+'"]').click();
         const main = document.querySelector("main");
         const nav = document.querySelector("nav");
         const audit = {};
+        const layout = () => {
+          const box = el => {
+            const {left, top, right, bottom} = el.getBoundingClientRect();
+            return [left, top, right, bottom];
+          };
+          const aside = document.querySelector("aside");
+          return {
+            viewport: [innerWidth, innerHeight],
+            client: [document.documentElement.clientWidth, document.documentElement.clientHeight],
+            visual: [visualViewport.width, visualViewport.height, visualViewport.scale],
+            landscape: matchMedia("(max-height: 540px) and (min-width: 540px) and (orientation: landscape)").matches,
+            display: getComputedStyle(document.body).display,
+            body: box(document.body), aside: box(aside), nav: box(nav), main: box(main),
+            padding: getComputedStyle(aside).padding,
+            buttons: Array.from(nav.children, box)
+          };
+        };
+        const geometry = {};
+        // Rotation can update the CSS viewport before WebKit resizes the
+        // visible viewport and fixed body. Never wait on the navigation itself.
+        if (\(landscape)) {
+          geometry.beforeRotationCheck = layout();
+          const deadline = performance.now() + 10000;
+          let previous = "", stable = 0;
+          while (stable < 3 && performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+            const {clientWidth: w, clientHeight: h} = document.documentElement;
+            const body = document.body.getBoundingClientRect();
+            const ready = w > h && w === innerWidth && h === innerHeight &&
+              Math.abs(visualViewport.width - w) <= 1 && Math.abs(visualViewport.height - h) <= 1 &&
+              Math.abs(body.width - w) <= 1 && Math.abs(body.height - h) <= 1;
+            const size = w + "x" + h;
+            stable = ready ? (previous === size ? stable + 1 : 1) : 0;
+            previous = size;
+          }
+          if (stable < 3) audit.rotation = ["Landscape viewport did not settle"];
+        }
         const check = (name) => {
           const rect = main.getBoundingClientRect();
           const tabs = nav.getBoundingClientRect();
@@ -225,6 +267,8 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
           if (main.scrollWidth > main.clientWidth + 1) failures.push("page width");
           if (tabs.bottom > innerHeight+1 || tabs.right > innerWidth+1 ||
             (tabs.top < rect.bottom-1 && tabs.right > rect.left+1)) failures.push("navigation overlap");
+          if (name === "home" || failures.includes("navigation overlap") && !geometry.failure)
+            geometry[failures.length ? "failure" : name] = layout();
           for (const element of visible) {
             const box = element.getBoundingClientRect();
             const target = element.type === "checkbox" ? element.closest("label") : element;
@@ -246,11 +290,18 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         };
         check("home");
         const result = {
-          size: [innerWidth,innerHeight], audit,
+          size: [innerWidth,innerHeight], audit, geometry,
           discovery: !!document.querySelector('[data-action=discover]'),
           disconnected: !document.querySelector('[data-action=light]'),
           nativeRadio: !!window.webkit.messageHandlers.lighting && !window.webkit.messageHandlers.desktop
         };
+        const {relay} = await window.webkit.messageHandlers.broadcast.postMessage({op:"status"});
+        const words = Luma.rust("mobileAdvertisement", {data: Luma.rust("advertisement", {
+          output:{id:[18,52,86],group:1}, seq:7, intent:{command:"dim",value:5}
+        })});
+        result.broadcast = !relay && !!document.querySelector('[data-action="direct-computer"]') &&
+          !!document.querySelector('[data-action="direct"]') &&
+          words.join() === [78,0x807f,0x2000,0x0507,0x1412,0x2157,0x2041,0x2002,0x2001].join();
         click('setup'); check("controller");
         document.getElementById("manual").open = true; check("custom");
         click('back'); click('handheld'); check("panel");
@@ -274,7 +325,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         click('devices');
         if ('\(finalPage)' !== 'devices') click('\(finalPage)');
         document.getElementById("toast").hidden=true;
-        result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.panel &&
+        result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.broadcast && result.panel &&
           result.noOutput && result.steps === 1 && result.confirm && result.draft === '37' && result.legal > 0;
         return JSON.stringify(result);
       })()
@@ -297,12 +348,23 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 #if os(macOS)
 // Serialize requests across windows so CLI state mutations keep their submission order.
 private let desktopQueue = DispatchQueue(label: "LumaSync.desktop", qos: .userInitiated)
+#endif
 
 extension Controller: WKScriptMessageHandlerWithReply {
   func userContentController(_ userContentController: WKUserContentController,
                              didReceive message: WKScriptMessage,
                              replyHandler: @escaping (Any?, String?) -> Void) {
-    guard message.name == "desktop", trusted(message),
+    guard trusted(message), let view else { return replyHandler(nil, "Invalid origin") }
+    if message.name == "broadcast", let body = message.body as? [String: Any] {
+      #if os(iOS)
+      if body["op"] as? String == "reserve", let seed = body["seq"] as? Int, (0...255).contains(seed) {
+        return replyHandler(["seq": MobileSession.shared.reserveLocal(seed)], nil)
+      }
+      #endif
+      return LampPublisher.shared.handle(body, from: view, reply: replyHandler)
+    }
+    #if os(macOS)
+    guard message.name == "desktop",
           let request = message.body as? String, request.utf8.count <= 1_048_576 else {
       return replyHandler(nil, "Invalid desktop request")
     }
@@ -314,9 +376,13 @@ extension Controller: WKScriptMessageHandlerWithReply {
         DispatchQueue.main.async { replyHandler(nil, "Invalid JSON or unavailable LumaSync helper") }
       }
     }
+    #else
+    replyHandler(nil, "Invalid broadcast request")
+    #endif
   }
 }
 
+#if os(macOS)
 private func desktopResponse(_ request: Data) throws -> String {
   _ = try JSONSerialization.jsonObject(with: request, options: .fragmentsAllowed)
   let process = Process()

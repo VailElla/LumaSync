@@ -153,3 +153,14 @@ test("a new controller snapshot drops a queued slider without consuming its ACK"
   assert.equal(f.response([240, 177]), false);
   assert.equal(f.next(5).bytes[6], 52);
 });
+
+test("foreground UUID and background relay commands share a wrapping sequence", () => {
+  const f = new Follow();
+  assert.equal(f.reserve(255), 255);
+  f.bind(direct);
+  f.panel(dim, 1);
+  assert.equal(f.next(2).bytes[8], 0);
+  f.written();
+  f.stop();
+  assert.equal(f.reserve(255), 1);
+});

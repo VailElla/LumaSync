@@ -32,7 +32,7 @@ async function studio(t) {
     window.writes = [];
     window.AndroidBridge = {
       postMessage(text) {
-        const { op, channel, hex } = JSON.parse(text);
+        const { op, channel, hex, generation, panelGeneration } = JSON.parse(text);
         const emit = (data) =>
           queueMicrotask(() => lumaEvent({ ...data, channel }));
         if (op === "scan")
@@ -42,8 +42,8 @@ async function studio(t) {
             name: channel === "light" ? "Desk" : "Panel",
           });
         if (op === "select")
-          emit({ type: "ready", detected: channel === "light" });
-        if (op === "write") writes.push({ channel, hex });
+          emit({ type: "ready", detected: channel === "light", generation: channel === "light" ? 5 : 3 });
+        if (op === "write") writes.push({ channel, hex, generation, panelGeneration });
       },
     };
   });
@@ -404,6 +404,12 @@ test("phone, tablet and split-view layouts keep controls reachable in both orien
             test("setup");
             document.getElementById("manual").open = true;
             test("manual");
+            if (width <= 440) {
+              const scope = document.getElementById("scope").getBoundingClientRect();
+              const kind = document.getElementById("kind").getBoundingClientRect();
+              if (scope.top < kind.bottom || scope.width < width - 90)
+                reports.manual.push("narrow checksum picker");
+            }
             click("back");
             click("handheld");
             test("panel");
@@ -433,6 +439,75 @@ test("phone, tablet and split-view layouts keep controls reachable in both orien
     await page.close();
   }
   assert.deepEqual(failures, []);
+});
+
+test("Android output recovery clears the pending ACK and requires a fresh status", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.emit("panel", first);
+  await ui.emit("panel", second);
+  assert.deepEqual(
+    await ui.page.evaluate(() => writes.map((w) => [w.generation, w.panelGeneration ?? null])),
+    [[5, null], [5, 3]],
+  );
+  await ui.emit("light", "F0");
+  await ui.page.evaluate(() => lumaEvent({ channel: "light", type: "reconnecting" }));
+  await ui.click("back");
+  assert.match(await ui.page.locator("#panel").innerText(), /正在重新连接/);
+  await ui.page.evaluate(() =>
+    lumaEvent({ channel: "light", type: "ready", detected: true, generation: 6 }),
+  );
+  await ui.emit("light", "B1");
+  await ui.emit("panel", off);
+  assert.equal((await ui.writes()).length, 2);
+  assert.equal(await ui.control("adjust").count(), 0);
+  await ui.click("query");
+  await ui.status();
+  await ui.control("adjust").waitFor();
+  await ui.click("handheld");
+  assert.match(await ui.control("follow").innerText(), /开始联动/);
+  assert.equal((await ui.writes()).length, 3);
+  assert.equal(await ui.page.evaluate(() => writes.at(-1).generation), 6);
+});
+
+test("874×402 landscape keeps navigation inside the safe area after rotation", async (t) => {
+  const page = await browser.newPage({
+    viewport: { width: 402, height: 874 },
+    isMobile: true,
+    hasTouch: true,
+    locale: "en-US",
+  });
+  t.after(() => page.close());
+  const session = await page.context().newCDPSession(page);
+  const insets = (left, right, bottom) =>
+    session.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { left, right, bottom, top: 0 },
+    });
+  await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
+  await page.locator("nav button").first().waitFor();
+  await page.setViewportSize({ width: 874, height: 402 });
+  for (const left of [0, 62, 0, 62]) {
+    await insets(left, 62, 21);
+    const boxes = await page.evaluate(() => {
+      const rect = (el) => el.getBoundingClientRect().toJSON();
+      return {
+        main: rect(document.querySelector("main")),
+        nav: rect(document.querySelector("nav")),
+        buttons: Array.from(document.querySelectorAll("nav button"), rect),
+      };
+    });
+    const { main, nav, buttons } = boxes;
+    assert.equal(buttons.length, 5);
+    assert.ok(nav.left >= left && nav.right <= main.left);
+    assert.ok(nav.top >= 0 && nav.bottom <= 402 - 21);
+    assert.ok(main.width > 0 && main.right <= 874);
+    for (const button of buttons) {
+      assert.ok(button.left >= left && button.right <= main.left);
+      assert.ok(button.height >= 44 && button.bottom <= 402 - 21);
+    }
+  }
 });
 
 test("Settings offers feedback and Star links without replacing the studio", async (t) => {

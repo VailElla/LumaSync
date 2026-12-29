@@ -287,7 +287,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return;
     }
     button.textContent = link.direct
-      ? Lighting.viaRelay
+      ? link.viaRelay
         ? t("Relay ready", "中继已连接")
         : t("Radio ready", "蓝牙就绪")
       : link.profile === "E"
@@ -342,12 +342,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       inspection = { name: e.name, matched: e.services?.length > 0 };
       setup = false;
     }
-    if (e.type === "closed" || e.type === "error") {
+    if (e.type === "closed" || e.type === "error" || e.type === "reconnecting") {
       resetOutput();
       shared?.share(false);
       target = null;
       receipt = "";
-      issue = explain(e.text || "Disconnected");
+      issue = link.reconnecting
+        ? t("Reconnecting to the light…", "正在重新连接灯具…")
+        : explain(e.text || "Disconnected");
       if (page !== "devices") toast(issue);
     }
     if (e.type === "ready") {
@@ -459,7 +461,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     stopFollowing();
   }
   function stopFollowing() {
-    if (binding && window.lumaNativeFollow) link.post({ op: "stop" });
+    if (binding?.native) link.post({ op: "stop" });
     if (binding) link.cancelPublication(binding);
     if (pending?.owner) pending = null;
     binding = lastPanel = draftOwner = null;
@@ -472,7 +474,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const values = input.push(event.bytes);
       for (const value of values) {
         lastPanel = value;
-        if (binding && window.lumaNativeFollow) {
+        if (binding?.native) {
           // The app process already owns delivery, even if this message sat
           // in a suspended page until the next foreground transition.
           if (link.direct) {
@@ -510,11 +512,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (
       event.type === "closed" ||
       event.type === "error" ||
+      event.type === "reconnecting" ||
       event.type === "ready"
     ) {
       input.reset();
       stopFollowing();
-      panelIssue = panel.ready ? "" : explain(event.text || "Disconnected");
+      panelIssue = panel.ready || panel.reconnecting ? "" : explain(event.text || "Disconnected");
       if (panelIssue) toast(panelIssue);
     }
     if (page === "devices") render();
@@ -562,9 +565,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     try {
       const frame = codec.light(fields);
       nextPreview = performance.now() + previewInterval;
+      const source = owner ?? (sample && { preview: true });
       liveWrite = link.hasReplies
-        ? link.request(frame, undefined, undefined, !!sample)
-        : link.send(frame, !!sample);
+        ? link.request(frame, undefined, undefined, source)
+        : link.send(frame, source);
       await liveWrite;
       if (link.codec !== codec || (owner && binding !== owner)) return;
       target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
@@ -645,7 +649,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   panel.ready
                     ? esc(selected)
                     : panel.connecting
-                      ? t("Connecting…", "正在连接…")
+                      ? panel.reconnecting
+                        ? t("Reconnecting…", "正在重新连接…")
+                        : t("Connecting…", "正在连接…")
                       : panel.scanning
                         ? t("Searching…", "正在查找…")
                         : t("Search finished", "查找结束"),
@@ -722,8 +728,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       else if (panel.ready && canFollow()) {
         const { mask, gid, mode } = displayedLight();
         input.discardPartial();
-        binding = { codec: link.codec, output: { mask, gid, mode } };
-        if (window.lumaNativeFollow) {
+        binding = {
+          codec: link.codec,
+          native: window.lumaNativeFollow && link.kind === "ble",
+          panelGeneration: panel.generation,
+          output: { mask, gid, mode },
+        };
+        if (binding.native) {
           link.post({
             op: "follow",
             panelConnection: panel.connection,
@@ -756,7 +767,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           ? t("Searching\u2026", "正在搜索…")
           : t(
               source.profile === "Direct"
-                ? "No computer found. Check the relay on Windows."
+                ? "No computer found. Check the relay on Mac or Windows."
                 : "No devices found. Move closer and retry.",
               source.profile === "Direct"
                 ? "未找到电脑，请检查电脑上的蓝牙中继。"
@@ -854,7 +865,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             const requested = nextChange(job);
             const slot = shared
               ? await shared.reserve(emitter.seq, job.ticket)
-              : null;
+              : window.lumaNativeFollow && !link.viaRelay
+                ? await Lighting.radio("reserve", null, { seq: emitter.seq })
+                : null;
             let reservation = slot?.publication;
             const cancel = reservation
               ? () => {
@@ -927,7 +940,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }
         if (!currentJob(job)) throw Error("Connection changed");
         status(
-          Lighting.viaRelay
+          link.viaRelay
             ? t("Sent by the computer.", "已通过电脑发出。")
             : t("Signal sent.", "已发出信号。"),
         );
@@ -1048,15 +1061,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         action: btn("discover", icon("radio") + search, "primary wide"),
         alternate: "",
       };
-    const pair = Lighting.viaRelay
-      ? t("Pair via computer", "通过电脑配对")
-      : t("Pair at power-on", "开灯配对");
+    const pair = t("Pair at power-on", "开灯配对");
     return {
       heading: emitter.known ? lampName() : t("Add a light", "添加灯具"),
-      tip: Lighting.viaRelay
+      tip: Lighting.apple
         ? t(
-            "For lights that pair at power-on, use a nearby Windows computer.",
-            "开灯时配对的灯具需要通过附近的 Windows 电脑控制。",
+            "Experimental direct control. Keep this app in the foreground. If the light does not respond, try a computer relay.",
+            "本机直控为实验功能，请保持应用在前台。灯具无响应时可尝试电脑中继。",
           )
         : emitter.known
           ? t(
@@ -1103,16 +1114,16 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return card(
         row(
           title(
-            Lighting.viaRelay
+            link.viaRelay
               ? t("Find your computer", "查找电脑")
               : t("Preparing Bluetooth", "正在准备蓝牙"),
           ) + btn("disconnect", t("Cancel", "取消")),
         ) +
-          (Lighting.viaRelay
+          (link.viaRelay
             ? note(
                 t(
-                  "On the Windows computer, open LumaSync → Settings → Start relay. Select it below and accept the Bluetooth pairing request.",
-                  "在 Windows 电脑的 LumaSync 设置里开启蓝牙中继。在下方选择电脑，按系统提示配对。",
+                  "On a Mac or Windows computer, open LumaSync → Settings → Start relay. Select it below and accept the Bluetooth pairing request.",
+                  "在 Mac 或 Windows 电脑的 LumaSync 设置里开启蓝牙中继。在下方选择电脑，按系统提示配对。",
                 ),
               ) +
               (link.connecting
@@ -1137,8 +1148,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       card(
         row(title(lampName()) + btn("disconnect", t("Close", "退出"))) +
           savedLamps() +
-          (Lighting.viaRelay
-            ? note(t("Via ", "通过电脑发送 · ") + esc(link.name || "Windows"))
+          (link.viaRelay
+            ? note(
+                t("Via ", "通过电脑发送 · ") +
+                  esc(link.name || t("Computer", "电脑")),
+              )
             : "") +
           (known
             ? btn("adjust", t("Adjust light", "去调光"), "primary wide")
@@ -1260,12 +1274,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       btn("scenes", t("Save as a scene", "保存为场景"))
     );
   }
-  async function openDirect() {
+  async function openDirect(viaRelay) {
     issue = pairing = receipt = "";
     setup = panelView = false;
     try {
       if (link.kind !== "idle") await link.close();
-      const opening = link.openTransmitter();
+      const opening = link.openTransmitter(viaRelay);
       navigate("devices");
       await opening;
     } catch (error) {
@@ -1285,7 +1299,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     render();
   }
   async function directAction(id) {
-    if (id === "direct" || id === "direct-retry") return openDirect();
+    if (id === "direct") return openDirect(false);
+    if (id === "direct-computer" || id === "direct-retry")
+      return openDirect(true);
     if (id === "direct-relay") {
       const info = await Lighting.radio(relayEnabled ? "stop" : "start");
       relayEnabled = info.relay;
@@ -1341,7 +1357,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ]);
   }
   function relaySettings() {
-    if (!Lighting.windows) return "";
+    if (!Lighting.canHost) return "";
     return card(
       title(t("Bluetooth relay", "蓝牙中继")) +
         note(
@@ -1350,6 +1366,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             "让附近的苹果设备通过这台电脑调灯。首次连接时，在两端确认蓝牙配对。",
           ),
         ) +
+        (Lighting.apple
+          ? note(
+              t(
+                "Experimental output. Keep this window open.",
+                "实验性广播，请保持此窗口开启。",
+              ),
+            )
+          : "") +
         btn(
           "direct-relay",
           relayEnabled
@@ -1393,6 +1417,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           ? home.action
           : ""
         : home.alternate) +
+      (Lighting.apple
+        ? option(
+            "direct-computer",
+            "devices",
+            t("Pair via computer", "通过电脑配对"),
+            t("Mac or Windows relay", "Mac 或 Windows 蓝牙中继"),
+          )
+        : "") +
       panelOption() +
       option(
         "setup",
@@ -1615,7 +1647,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         row(
           title(
             link.connecting
-              ? t("Connecting…", "正在连接…")
+              ? link.reconnecting
+                ? t("Reconnecting…", "正在重新连接…")
+                : t("Connecting…", "正在连接…")
               : link.scanning
                 ? t("Searching nearby…", "正在查找附近设备…")
                 : t("Search finished", "查找结束"),
@@ -2238,18 +2272,23 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ? Number(el.value)
       : el.value.trim();
   }
+  function updateRelay({ relay }) {
+    relayEnabled = relay;
+    const button = document.querySelector('[data-action="direct-relay"]');
+    if (button) {
+      button.textContent = relay
+        ? t("Stop relay", "关闭蓝牙中继")
+        : t("Start relay", "开启蓝牙中继");
+      button.classList.toggle("primary", !relay);
+    }
+  }
+  if (Lighting.apple && Lighting.canHost)
+    window.lumaRelayChanged = (relay) => updateRelay({ relay });
   function navigate(id) {
     page = id;
-    if (id === "settings" && Lighting.windows) {
+    if (id === "settings" && Lighting.canHost) {
       Lighting.radio("status")
-        .then(({ relay }) => {
-          relayEnabled = relay;
-          const button = document.querySelector('[data-action="direct-relay"]');
-          if (button)
-            button.textContent = relay
-              ? t("Stop relay", "关闭蓝牙中继")
-              : t("Start relay", "开启蓝牙中继");
-        })
+        .then(updateRelay)
         .catch(() => {});
     }
     presets.cancel();
@@ -2435,9 +2474,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   });
   async function send(frame, confirmText) {
     const current = link.codec,
+      generation = link.generation,
       session = link.profile;
     const perform = async () => {
-      if (!link.ready || current !== link.codec || link.profile !== session)
+      if (!link.ready || current !== link.codec || link.profile !== session ||
+          generation !== link.generation)
         throw Error("Connection changed");
       if (busy) throw Error("Device busy");
       busy = true;
@@ -2747,13 +2788,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       else link.setCodec(route.scope);
       panelGroup = route.panelGroup;
       input.reset(panelGroup);
-      binding = { codec: link.codec, output: route.output };
+      binding = { codec: link.codec, native: true, output: route.output };
       render();
     };
     link.post({ op: "resume" });
   }
   window.addEventListener("pagehide", () => {
-    if (binding && window.lumaNativeFollow) return;
+    if (binding?.native) return;
     stopFollowing();
     panel.close();
     link.close();

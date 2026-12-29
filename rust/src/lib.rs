@@ -75,6 +75,7 @@ pub fn evaluate(r: &Value) -> Result<Value> {
         "advertisement" => value(
             from::<direct::Output>(&r["output"])?.packet(from(&r["seq"])?, from(&r["intent"])?)?,
         ),
+        "mobileAdvertisement" => value(direct::mobile(&data()?)?),
         "panelChanges" => value(from::<direct::Panel>(&r["panel"])?.commands()),
         "encode" => value(scope()?.encode(from(&r["cmd"])?, &data()?)?),
         "decode" => Ok(scope()?.decode(&data()?)?.web()),

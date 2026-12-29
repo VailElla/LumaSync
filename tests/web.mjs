@@ -316,6 +316,28 @@ test("native scan, status, trigger input and bridge output stay separate; discon
   await assert.rejects(output.request(frame), /busy/);
   window.lumaEvent({ type: "written" });
   assert.equal((await early).ack, true);
+  // A discarded panel command must free both the protocol ACK and the
+  // native callback slot without closing the independent light connection.
+  const discarded = output.request(frame, 1000, undefined, { panelGeneration: 3 });
+  assert.equal(native.at(-1).panelGeneration, 3);
+  window.lumaEvent({ type: "discarded" });
+  await assert.rejects(discarded, /Connection changed/);
+  assert.equal(output.nativeWrite, null);
+  assert.ok(output.ready);
+  const lost = output.request(frame);
+  window.lumaEvent({ type: "data", hex: "F0 B1" });
+  window.lumaEvent({ type: "reconnecting" });
+  await assert.rejects(lost, /Disconnected/);
+  assert.equal(output.nativeWrite, null);
+  assert.equal(output.ready, false);
+  window.lumaEvent({ type: "ready", generation: 7, writeEvents: true });
+  const fresh = output.request(frame);
+  assert.equal(native.at(-1).generation, 7);
+  window.lumaEvent({ type: "written" });
+  await Promise.resolve();
+  assert.ok(output.pending);
+  window.lumaEvent({ type: "data", hex: "F0 B1" });
+  assert.ok((await fresh).ack);
   await output.close();
   await connect();
   const sending = output.send(frame);

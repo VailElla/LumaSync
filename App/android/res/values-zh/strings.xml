@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bluetooth_channel">蓝牙控灯</string>
+    <string name="bluetooth_active">蓝牙控灯运行中，点按返回应用。</string>
+    <string name="bluetooth_reconnecting">正在重新连接蓝牙…</string>
+    <string name="bluetooth_stop">停止</string>
+</resources>

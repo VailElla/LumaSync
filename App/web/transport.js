@@ -29,13 +29,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     !native &&
     location.origin === "http://127.0.0.1:43167" &&
     /Win/i.test(navigator.platform);
-  const viaRelay =
+  const apple =
     !!window.webkit?.messageHandlers?.lighting && !window.AndroidBridge;
+  const publisher = apple && window.webkit.messageHandlers.broadcast;
+  const canHost =
+    windows || !!(publisher && window.webkit.messageHandlers.desktop);
   const relay = {
     service: "a0788c80-c6fd-4c57-8d63-482fa2f3b913",
     write: "a0788c81-c6fd-4c57-8d63-482fa2f3b913",
   };
   async function radio(op, packet, guard) {
+    if (publisher) return publisher.postMessage({ op, ...guard });
     if (!windows) throw Error("Advertising unavailable");
     const result = await (
       await fetch("/broadcast", {
@@ -138,6 +142,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ? !!window.webkit?.messageHandlers?.desktop
         : !!navigator.serial;
       this.idle();
+      if (publisher && !canHost && channel === "light")
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden && this.kind === "local")
+            this.event({ type: "closed" });
+        });
     }
     setCodec(scope) {
       this.codec = new SerialBridgeV1(scope);
@@ -145,6 +154,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     idle() {
       ++this.connection;
+      this.generation = undefined;
       this.listeners?.abort();
       this.listeners = null;
       clearTimeout(this.timer);
@@ -157,7 +167,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.codec = this.stream = this.status = null;
       this.profile = this.name = "";
       this.devices = [];
-      this.scanning = this.connecting = false;
+      this.scanning = this.connecting = this.reconnecting = false;
+    }
+    get viaRelay() {
+      return this.profile === "Direct" && this.kind === "ble";
     }
     get direct() {
       return this.ready && this.profile === "Direct";
@@ -181,7 +194,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const { reader, port, device } = this;
       this.cancelPublication();
       this.keys.clear();
-      if (this.native && this.kind !== "idle") this.post({ op: "close" });
+      if (publisher && this.kind === "local")
+        radio("close", null, { connection: this.connection }).catch(() => {});
+      else if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
       this.idle();
       device?.gatt?.disconnect();
@@ -192,10 +207,29 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (this.kind === "idle") return;
       // A WebView may deliver an already posted event after a reconnect.
       if (e.connection != null && e.connection !== this.connection) return;
+      if (e.type === "reconnecting") {
+        // The native service owns retry timing. Retain only the selection.
+        clearTimeout(this.timer);
+        this.ready = false;
+        this.generation = undefined;
+        this.connecting = this.reconnecting = true;
+        this.pending?.fail(Error("Disconnected"));
+        this.nativeWrite?.fail(Error("Disconnected"));
+        this.keys.clear();
+        this.status = null;
+        if (this.profile === "Bridge") this.setCodec(this.codec.scope);
+        this.onEvent(e);
+        return;
+      }
       if (e.type === "error" || e.type === "closed" || e.type === "inspected") {
         const name = this.name;
         this.close();
         this.onEvent({ ...e, name });
+        return;
+      }
+      if (e.type === "discarded") {
+        this.pending?.fail(Error("Connection changed"));
+        this.nativeWrite?.fail(Error("Connection changed"));
         return;
       }
       if (e.type === "written") {
@@ -228,9 +262,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.setCodec("include");
         }
         clearTimeout(this.timer);
+        this.generation = e.generation;
         this.ready = true;
         this.writeEvents = !!e.writeEvents;
-        this.scanning = this.connecting = false;
+        this.scanning = this.connecting = this.reconnecting = false;
       }
       if (e.type === "scanEnd") this.scanning = false;
       if (e.type === "found") {
@@ -261,7 +296,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     // The controller can acknowledge a command without confirming actual light output.
     // Keep just one unlabelled ACK in flight across the UI and the desktop CLI.
-    request(frame, timeout = 3000, written, preview = false) {
+    request(frame, timeout = 3000, written, source) {
       if (!this.bridge || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
       // An unsolicited or partially buffered B9 cannot complete a fresh query.
@@ -302,7 +337,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           () => request.fail(Error("No controller reply")),
           timeout,
         );
-        this.send(frame, preview).then(() => {
+        this.send(frame, source).then(() => {
           if (this.pending !== request) return;
           sent = true;
           written?.();
@@ -310,11 +345,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }, request.fail);
       });
     }
-    openTransmitter() {
+    openTransmitter(viaRelay = false) {
       return this.connect({
         kind: viaRelay ? "ble" : "local",
         profile: "Direct",
-        ...relay,
+        ...(viaRelay ? relay : {}),
       });
     }
     cancelPublication(source) {
@@ -339,7 +374,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           resume(callback === resolve);
         };
         // An iOS publication can outlive the page or wait behind a reconnect.
-        const publication = window.lumaNativeFollow
+        const publication = window.lumaNativeFollow && this.viaRelay
           ? crypto.getRandomValues(new Uint32Array(4)).join("-") : undefined;
         const tx = (this.pending = {
           publication,
@@ -357,11 +392,24 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                             : this.event({ type: "error", text: "Advertising timed out" }),
           9000,
         );
-        if (this.native) {
+        if (publisher && !this.viaRelay) {
+          try {
+            const words = Luma.rust("mobileAdvertisement", { data: packet });
+            radio("publish", null, {
+              connection: this.connection,
+              words,
+              pair: packet[14] === 16,
+              expiresAt: guard.expiresAt,
+            }).then(tx.accept, tx.fail);
+          } catch (error) {
+            tx.fail(error);
+          }
+        } else if (this.native) {
           try {
             this.post({
-              op: viaRelay ? "write" : "advertise",
+              op: this.viaRelay ? "write" : "advertise",
               hex: hex(packet),
+              ...(window.AndroidBridge && { panelGeneration: source?.panelGeneration }),
               expiresAt: guard.expiresAt,
               ...(publication ? { publication, liveField: guard.liveField } : {}),
             });
@@ -405,7 +453,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.kind = kind;
       this.ready = false;
       try {
-        if (this.native) {
+        if (publisher && kind === "local") {
+          await radio("open", null, { connection });
+          if (current()) this.event({ type: "ready" });
+        } else if (this.native) {
           this.post({
             op: kind === "serial" ? "serial" : "scan",
             profile,
@@ -570,7 +621,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.connectingNow();
       this.post({ op: "select", id });
     }
-    async send(frame, preview = false) {
+    async send(frame, source) {
       if (this.profile === "Panel" || !this.ready || this.busy)
         throw Error("Device unavailable or busy");
       if (this.profile === "Bridge") {
@@ -585,7 +636,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         const message = {
           op: this.profile === "E" ? "advertise" : "write",
           hex: hex(frame),
-          ...(window.lumaNativeFollow && preview ? { liveField: "snapshot" } : {}),
+          ...(window.AndroidBridge && {
+            generation: this.generation,
+            panelGeneration: source?.panelGeneration,
+          }),
+          ...(window.lumaNativeFollow && source?.preview ? { liveField: "snapshot" } : {}),
         };
         if (!this.bridge || !this.writeEvents) return this.post(message);
         if (this.nativeWrite) throw Error("GATT busy");
@@ -633,7 +688,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     validatedBody,
     Transmitter,
     windows,
-    viaRelay,
+    apple,
+    canHost,
     radio,
     supportsDirect: !!native || windows,
   };

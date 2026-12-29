@@ -16,7 +16,7 @@ const temp = "F0BE080102010A01282B048B";
 const off = "F0BE080102030A000541016C";
 const multiple = "F0BE080102010A01052E0712";
 
-async function client(t, relay = false, locale = "zh-CN", nativeFollow = false) {
+async function client(t, relay = false, locale = "zh-CN", apple = "", nativeFollow = false) {
   const page = await browser.newPage({
     locale,
     isMobile: true,
@@ -29,41 +29,88 @@ async function client(t, relay = false, locale = "zh-CN", nativeFollow = false) 
     assert.deepEqual(errors, []);
   });
   page.setDefaultTimeout(4500);
-  await page.addInitScript(({ relay, nativeFollow }) => {
-    window.lumaNativeFollow = nativeFollow;
-    window.sent = [];
-    window.requests = [];
-    window.hold = false;
-    window.respond = () => lumaEvent({
-      type: "published", channel: "light",
-      publication: requests.filter((r) => r.op === "write").at(-1)?.publication,
-    });
-    const mock = (body) => {
-      const { channel, op, profile, hex } = body;
-      window.requests.push(body);
-      const emit = (data) =>
-        queueMicrotask(() => lumaEvent({ channel, ...data }));
-      if (op === "scan") {
-        if (profile === "Direct" && !relay) emit({ type: "ready" });
-        else
-          emit({
-            type: "found",
-            name: channel === "panel" ? "Dial" : "Computer",
-            id: 0,
-          });
-      }
-      if (op === "select") emit({ type: "ready" });
-      if (op === "write" || op === "advertise") {
-        if (channel !== "light" || op !== (relay ? "write" : "advertise"))
-          throw Error("Output crossed to handheld or wrong transport");
-        window.sent.push(Wire.parse(hex));
-        if (!window.hold) emit({ type: "published", publication: body.publication });
-      }
-    };
-    if (relay)
-      window.webkit = { messageHandlers: { lighting: { postMessage: mock } } };
-    else window.AndroidBridge = { postMessage: (s) => mock(JSON.parse(s)) };
-  }, { relay, nativeFollow });
+  await page.addInitScript(
+    ({ relay, apple, nativeFollow }) => {
+      window.lumaNativeFollow = nativeFollow;
+      window.sent = [];
+      window.requests = [];
+      window.hold = false;
+      window.respond = () => lumaEvent({
+        type: "published", channel: "light",
+        publication: requests.filter((r) => r.op === "write").at(-1)?.publication,
+      });
+      const mock = (body) => {
+        const { channel, op, profile, hex } = body;
+        window.requests.push(body);
+        const emit = (data) =>
+          queueMicrotask(() => lumaEvent({ channel, ...data }));
+        if (op === "scan") {
+          if (profile === "Direct" && !relay) emit({ type: "ready" });
+          else
+            emit({
+              type: "found",
+              name: channel === "panel" ? "Dial" : "Computer",
+              id: 0,
+            });
+        }
+        if (op === "select")
+          emit({ type: "ready", generation: channel === "panel" ? 4 : undefined });
+        if (op === "write" || op === "advertise") {
+          if (channel !== "light" || op !== (relay ? "write" : "advertise"))
+            throw Error("Output crossed to handheld or wrong transport");
+          window.sent.push(Wire.parse(hex));
+          if (!window.hold) emit({ type: "published", publication: body.publication });
+        }
+      };
+      if (relay || apple) {
+        let enabled = false;
+        let seq = 7;
+        const handlers = {
+          lighting: { postMessage: mock },
+          broadcast: {
+            async postMessage(msg) {
+              window.requests.push(msg);
+              if (msg.op === "reserve") return { seq: seq++ };
+              if (msg.op === "start") enabled = true;
+              if (msg.op === "stop") enabled = false;
+              if (msg.op === "publish") {
+                if (window.failPublish) throw Error("Advertising failed");
+                window.sent.push(msg.words);
+                if (window.hold)
+                  await new Promise((resolve) => { window.respond = resolve; });
+              }
+              return { relay: enabled };
+            },
+          },
+        };
+        if (apple === "mac") {
+          handlers.desktop = {
+            async postMessage(body) {
+              const req = JSON.parse(body);
+              return JSON.stringify({
+                ok: true,
+                result: req.reserve
+                  ? { seq: seq++, expiresAt: Date.now() + 4000 }
+                  : { revision: 1 },
+              });
+            },
+          };
+        }
+        window.webkit = { messageHandlers: handlers };
+        if (apple)
+          localStorage.setItem(
+            "lumasync.broadcast.v1",
+            JSON.stringify({
+              id: [18, 52, 86],
+              group: 1,
+              seq: 7,
+              groups: [],
+            }),
+          );
+      } else window.AndroidBridge = { postMessage: (s) => mock(JSON.parse(s)) };
+    },
+    { relay, apple, nativeFollow },
+  );
   await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
   const control = (id) => page.locator('[data-action="' + id + '"]').first();
   const click = (id) => control(id).click();
@@ -80,7 +127,7 @@ async function client(t, relay = false, locale = "zh-CN", nativeFollow = false) 
     return data;
   };
   const open = async () => {
-    await click("direct");
+    await click(relay ? "direct-computer" : "direct");
     if (relay) await click("choose-0");
   };
   const pair = async () => {
@@ -115,6 +162,118 @@ async function client(t, relay = false, locale = "zh-CN", nativeFollow = false) 
     hold,
   };
 }
+
+for (const apple of ["ios", "mac"]) {
+  test(
+    apple +
+      " uses short UUIDs locally without scanning and offers a separate computer route",
+    async (t) => {
+      const { page, pair, click, sent, control } = await client(
+        t,
+        false,
+        "en-US",
+        apple,
+      );
+      await control("direct-computer").waitFor();
+      await pair();
+      await click("direct-off");
+      const [pairing, probe, off] = await sent(3);
+      assert.deepEqual(
+        pairing,
+        [78, 0x807f, 0x2000, 0x0507, 0xdfff, 0xdefe, 0x3212, 0x7637, 0x2005],
+      );
+      assert.deepEqual(
+        probe,
+        [78, 0x807f, 0x2000, 0x0508, 0x1412, 0x2157, 0x2041, 0x2002, 0x2001],
+      );
+      assert.equal(off[6] ^ (off[2] + 2), 0x42);
+      const requests = await page.evaluate(() => window.requests);
+      assert.deepEqual(
+        requests.map((r) => r.op),
+        ["open", "publish", "publish", "publish"],
+      );
+      assert.deepEqual(
+        requests.slice(1).map((r) => r.pair),
+        [true, false, false],
+      );
+      assert.ok(requests.slice(1).every((r) => Number.isFinite(r.expiresAt)));
+      await click("settings");
+      if (apple === "mac") {
+        await click("direct-relay");
+        await page.getByText("Stop relay", { exact: true }).click();
+        await page.getByText("Start relay", { exact: true }).waitFor();
+        assert.deepEqual(
+          await page.evaluate(() => requests.slice(-3).map((r) => r.op)),
+          ["status", "start", "stop"],
+        );
+      } else assert.equal(await control("direct-relay").count(), 0);
+    },
+  );
+}
+
+test("iOS direct keeps a final zero slider value while a UUID list is on air", async (t) => {
+  const ui = await client(t, false, "en-US", "ios");
+  await ui.pair();
+  await ui.hold();
+  const drag = (levels) => ui.page.locator("#l-dim").evaluate((slider, levels) => {
+    for (const level of levels) {
+      slider.value = level;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+  }, levels);
+  await drag([42]);
+  await ui.sent(3);
+  await drag([30, 15, 0]);
+  await ui.ack();
+  const words = (await ui.sent(4)).at(-1);
+  assert.equal(words[6] ^ (words[2] + 2), 0x43);
+  assert.equal(words[8] ^ (words[2] + 4), 0);
+  await ui.ack();
+  await ui.sent(4);
+});
+
+test("Mac radio loss clears relay status and cannot close a new session", async (t) => {
+  const { page, open, click, control } = await client(t, false, "en-US", "mac");
+  await open();
+  await click("settings");
+  await click("direct-relay");
+  await page.getByText("Stop relay", { exact: true }).waitFor();
+  const connection = await page.evaluate(() => {
+    const { connection } = requests.find((r) => r.op === "open");
+    lumaRelayChanged(false);
+    lumaEvent({ type: "closed", connection });
+    return connection;
+  });
+  assert.ok(Number.isInteger(connection));
+  await page.getByText("Start relay", { exact: true }).waitFor();
+  await click("devices");
+  await open();
+  await page.evaluate((connection) => lumaEvent({ type: "closed", connection }), connection);
+  await click("direct-pair");
+  await control("direct-test").waitFor();
+  const published = await page.evaluate(() => requests.at(-1));
+  assert.equal(published.op, "publish");
+  assert.notEqual(published.connection, connection);
+});
+
+test("Apple publication failure cannot enable verification or retry through another radio", async (t) => {
+  const { page, open, click, control } = await client(t, false, "en-US", "ios");
+  await open();
+  await page.evaluate(() => {
+    window.failPublish = true;
+  });
+  await click("direct-pair");
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.equal(await control("direct-test").count(), 0);
+  assert.equal(await control("direct-save").count(), 0);
+  await click("disconnect");
+  assert.deepEqual(await page.evaluate(() => requests.map((r) => r.op)), [
+    "open",
+    "publish",
+    "close",
+  ]);
+});
 
 for (const relay of [false, true]) {
   test(
@@ -468,7 +627,7 @@ test("power-on pairing, relay and lamp controls fit narrow phones, tablets and l
       }
       await ui.control("direct").waitFor();
       await audit("home");
-      await ui.click("direct");
+      await ui.click(relay ? "direct-computer" : "direct");
       if (relay) {
         await audit("computer");
         await ui.click("choose-0");
@@ -750,8 +909,26 @@ test("returning to a saved lamp never repeats pairing or moves a binding across 
   );
 });
 
+test("iOS foreground UUID output still follows locally and releases on hide", async (t) => {
+  const ui = await client(t, false, "en-US", "ios", true);
+  await ui.pair();
+  await ui.follow();
+  await ui.send(dim);
+  const words = (await ui.sent(3)).at(-1);
+  assert.equal(words[3], 0x0509);
+  assert.equal(words[6] ^ (words[2] + 2), 0x43);
+  assert.equal(await ui.page.evaluate(() => requests.some((r) => r.op === "follow")), false);
+  await ui.page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await ui.send(off);
+  assert.equal(await ui.page.evaluate(() => requests.at(-1).op), "close");
+  await ui.sent(3);
+});
+
 test("iOS hands the route to the app and never sends buffered input twice", async (t) => {
-  const ui = await client(t, true, "en-US", true);
+  const ui = await client(t, true, "en-US", "", true);
   await ui.pair();
   await ui.follow();
   const binding = await ui.page.evaluate(() => requests.find((r) => r.op === "follow"));
@@ -774,7 +951,7 @@ test("iOS hands the route to the app and never sends buffered input twice", asyn
 });
 
 test("iOS relay expiry rejects only its own request and keeps following", async (t) => {
-  const ui = await client(t, true, "en-US", true);
+  const ui = await client(t, true, "en-US", "", true);
   await ui.pair();
   await ui.follow();
   await ui.click("lights");
@@ -804,7 +981,7 @@ test("iOS relay expiry rejects only its own request and keeps following", async 
 });
 
 test("iOS handheld off supersedes unsent slider updates without a page replay", async (t) => {
-  const ui = await client(t, true, "en-US", true);
+  const ui = await client(t, true, "en-US", "", true);
   await ui.pair();
   await ui.follow();
   await ui.click("lights");
@@ -822,6 +999,46 @@ test("iOS handheld off supersedes unsent slider updates without a page replay", 
   await ui.ack();
   await ui.page.waitForTimeout(100);
   await ui.sent(3);
+});
+
+test("Android keeps a hidden session live and drops the binding on link loss", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.follow();
+  await ui.page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden" });
+    Object.defineProperty(document, "hidden", { value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await ui.send(dim);
+  assert.equal((await ui.sent(3)).at(-1)[14], 67);
+  assert.equal(await ui.page.evaluate(() => requests.at(-1).panelGeneration), 4);
+  await ui.hold();
+  await ui.send(multiple);
+  await ui.sent(4);
+  await ui.send(temp.slice(0, 12));
+  await ui.page.evaluate(() =>
+    lumaEvent({ channel: "panel", type: "reconnecting" }),
+  );
+  assert.match(await ui.page.locator("#panel").innerText(), /正在重新连接/);
+  await ui.page.evaluate(() => lumaEvent({ channel: "light", type: "discarded" }));
+  await ui.send(off);
+  await ui.page.evaluate(() => lumaEvent({ channel: "panel", type: "ready", generation: 5 }));
+  await ui.send(temp.slice(12));
+  await ui.send(dim);
+  assert.match(await ui.control("follow").innerText(), /开始联动/);
+  assert.equal((await ui.packets()).length, 4);
+  await ui.click("follow");
+  await ui.send(off);
+  assert.equal((await ui.sent(5)).at(-1)[14], 66);
+  assert.equal(await ui.page.evaluate(() => requests.at(-1).panelGeneration), 5);
+  await ui.page.evaluate(() => {
+    for (const channel of ["panel", "light"]) lumaEvent({ channel, type: "closed" });
+  });
+  await ui.send(dim);
+  await ui.ack();
+  assert.equal((await ui.packets()).length, 5);
+  await ui.control("panel-scan").waitFor();
 });
 
 for (const relay of [false, true]) {

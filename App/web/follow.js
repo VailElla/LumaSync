@@ -97,6 +97,12 @@ globalThis.Follow = class {
   discardUnsent() {
     this.flight = null;
   }
+  // Foreground UUID advertising and GATT relay writes share one sequence.
+  reserve(seed) {
+    const seq = this.seq ?? seed;
+    this.seq = (seq + 1) & 255;
+    return seq;
+  }
   next(now = Date.now()) {
     if (this.flight) return;
     while (this.jobs.length) {
@@ -111,9 +117,7 @@ globalThis.Follow = class {
         bytes ??= Luma.rust("advertisement", {
           output: this.route.output, seq: this.seq ?? this.route.seq, intent: job.intent,
         });
-        // Both the foreground and the background use this single counter.
-        bytes[8] = this.seq ?? bytes[8];
-        this.seq = (bytes[8] + 1) & 255;
+        bytes[8] = this.reserve(bytes[8]);
       }
       const stream = job.replies && !direct
         ? new Wire.ResponseStream(new Wire.SerialBridgeV1(job.scope)) : null;

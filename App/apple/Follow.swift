@@ -137,6 +137,12 @@ final class MobileSession {
     output.drain()
   }
 
+  func reserveLocal(_ seed: Int) -> Int {
+    let seq = Int(engine.call("reserve", seed)!.toInt32())
+    defaults.set((seq + 1) & 255, forKey: FollowEngine.sequenceKey)
+    return seq
+  }
+
   func next() -> [String: Any]? {
     guard let result = engine.call("next"), result.isObject else { return nil }
     let job = result.toDictionary() as? [String: Any]

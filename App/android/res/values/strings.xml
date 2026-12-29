@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bluetooth_channel">Bluetooth lighting</string>
+    <string name="bluetooth_active">Bluetooth control is active. Tap to return.</string>
+    <string name="bluetooth_reconnecting">Reconnecting Bluetooth…</string>
+    <string name="bluetooth_stop">Stop</string>
+</resources>

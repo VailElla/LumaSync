@@ -7,11 +7,11 @@ jar="${ANDROID_JAR:-$sdk/platforms/android-35/android.jar}"
 out="$PWD/.build/android"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/classes" "$work/dex" "$out"
+mkdir -p "$work/classes" "$work/dex" "$work/generated" "$out"
 python3 scripts/assets.py
 "$bt/aapt2" compile --dir App/android/res -o "$work/res.zip"
-"$bt/aapt2" link -I "$jar" --manifest App/android/AndroidManifest.xml -A App/web -o "$work/base.apk" "$work/res.zip"
-javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$bt/core-lambda-stubs.jar:$jar" -d "$work/classes" App/android/*.java
+"$bt/aapt2" link -I "$jar" --manifest App/android/AndroidManifest.xml --java "$work/generated" -A App/web -o "$work/base.apk" "$work/res.zip"
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$bt/core-lambda-stubs.jar:$jar" -d "$work/classes" App/android/*.java "$work/generated/io/github/vailella/lumasync/R.java"
 "$bt/d8" --lib "$jar" --min-api 26 --output "$work/dex" "$work/classes"/io/github/vailella/lumasync/*.class
 (cd "$work/dex" && zip -q "$work/base.apk" classes.dex)
 "$bt/zipalign" -f -p 4 "$work/base.apk" "$out/unsigned.apk"
