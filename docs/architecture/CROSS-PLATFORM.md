@@ -121,17 +121,26 @@ The app delegate recreates the two managers using separate restoration identifie
 
 A temporary relay loss triggers an immediate connection to the same peripheral and up to three delayed retries. A fresh selected event can restart attempts. The relay must complete the encrypted handshake again before queued fields can drain. Each retains its original eight-second deadline. Already submitted writes, partial packets and pending commands are never restored from disk. Pause, a group change or disconnecting the session clears pending follow commands and the saved binding.
 
-Install the iOS Rust targets before building. The Xcode build phase selects the appropriate native library for each architecture. Run the Apple checks locally on a Mac. The packaging script simulates advertising and encrypted relay requests, then tests background following with JavaScriptCore and the Rust library. These tests use no physical radio.
+Run macOS checks only on the local Mac. Do not use GitHub-hosted macOS runners. GitHub Actions continues to check Linux (including the portable Swift tests), Windows and Android.
 
-After generating the assets, open `App/apple/LumaSync.xcodeproj`, select the LumaSync scheme, set your personal team for your own device and run. The minimum targets are iOS 17 and macOS 14. Personal deployment may require your own unique bundle identifier. No iOS package is published.
+Select a full Xcode installation with both macOS and iOS platform support. If multiple versions are installed, set `DEVELOPER_DIR` in the current shell (for example, `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`) to select one without changing the system default. From the repository root, install the Rust prerequisites once. The Xcode build phase selects the native library for each architecture.
 
 ```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+rustup target add wasm32-unknown-unknown aarch64-apple-darwin x86_64-apple-darwin
+rustup component add rust-docs
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+```
+
+Run these checks in order. The packaging script generates the assets, simulates advertising and encrypted relay requests, then tests background following with JavaScriptCore and the Rust library. No physical phone or radio is required.
+
+```sh
 swift test
 bash scripts/apple.sh
 python3 tests/cli.py .build/darwin/lumasync
-bash scripts/simulator.sh
 ```
 
-The packaging script builds the unsigned iOS device target and universal macOS app, embeds the CLI helper, applies an ad hoc signature and verifies the DMG. The DMG is not notarized. The simulator script uses Xcode's installed iOS runtime and a temporary device set under `.build`, installs and launches a simulator-only self-test, checks both orientations, saves JSON reports and screenshots, then removes the test device. Set `LUMA_DEVICE` to a supported simulator model if needed. Only this orientation test build sets `UIRequiresFullScreen` so iPadOS will accept the requested aspect ratio. The regular app supports resizable windows.
+The packaging script builds the unsigned iOS device target and universal macOS app, embeds the CLI helper, applies an ad hoc signature and verifies the DMG. The DMG is not notarized.
+
+With an iOS simulator runtime installed, run `bash scripts/simulator.sh` on the same Mac. The simulator script uses Xcode's installed iOS runtime and a temporary device set under `.build`, installs and launches a simulator-only self-test, checks both orientations, saves JSON reports and screenshots, then removes the test device. Set `LUMA_DEVICE` to a supported simulator model if needed. Only this orientation test build sets `UIRequiresFullScreen` so iPadOS will accept the requested aspect ratio. The regular app supports resizable windows.
+
+For separate personal deployment after generating the assets, open `App/apple/LumaSync.xcodeproj`, select the LumaSync scheme, set your personal team for your own device and run. The minimum targets are iOS 17 and macOS 14. Personal deployment may require your own unique bundle identifier. No iOS package is published.
