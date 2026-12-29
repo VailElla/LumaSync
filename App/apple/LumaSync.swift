@@ -141,7 +141,9 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
       return
     }
     if action.sourceFrame.isMainFrame, webView.url == home, action.navigationType == .linkActivated, let url = action.request.url,
-       url.scheme == "mailto" || url.absoluteString == "https://github.com/VailElla/LumaSync/issues/new" {
+       url.scheme == "mailto" ||
+       url.absoluteString == "https://github.com/VailElla/LumaSync" ||
+       url.absoluteString == "https://github.com/VailElla/LumaSync/issues/new" {
       #if os(macOS)
       NSWorkspace.shared.open(url)
       #else
