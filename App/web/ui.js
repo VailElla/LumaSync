@@ -441,6 +441,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         );
   }
   function stopFollowing() {
+    if (binding && window.lumaNativeFollow) link.post({ op: "stop" });
     if (binding) link.cancelPublication(binding);
     pending = binding = lastPanel = draftOwner = null;
     input.select(panel.ready ? panelGroup : undefined);
@@ -451,7 +452,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (event.type === "input") {
       for (const value of input.push(event.bytes)) {
         lastPanel = value;
-        if (binding && link.direct) {
+        if (binding && window.lumaNativeFollow) {
+          // The app process already owns delivery, even if this message sat
+          // in a suspended page until the next foreground transition.
+          if (link.direct) applyDesired(Luma.rust("panelChanges", { panel: value }));
+        } else if (binding && link.direct) {
           directPanel(value);
         } else if (binding) {
           pending = draftOwner = value;
@@ -663,6 +668,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         input.discardPartial();
         pending = null;
         binding = { codec: link.codec, output: { mask, gid, mode } };
+        if (window.lumaNativeFollow) {
+          link.post({
+            op: "follow",
+            panelConnection: panel.connection,
+            route: {
+              panelGroup,
+              direct: link.direct,
+              output: link.direct ? { id: emitter.id, group: emitter.group } : binding.output,
+              seq: emitter.seq,
+              scope: link.codec.scope ?? "include",
+              replies: link.hasReplies,
+              detected: link.detected,
+              status: link.status,
+            },
+          });
+        }
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
       }
@@ -2535,7 +2556,41 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const id = button?.dataset.action;
     if (id) action(id).catch((error) => toast(explain(error)));
   });
+  if (window.lumaNativeFollow) {
+    const deliver = window.lumaEvent;
+    window.lumaEvent = (event) => {
+      if (event.type === "followStopped") {
+        stopFollowing();
+        render();
+        return;
+      }
+      if (event.type !== "resumed") return deliver(event);
+      if (binding || panel.kind !== "idle" || link.kind !== "idle") return;
+      const { route } = event;
+      if (route.direct && (!emitter.known || route.output.group !== emitter.group ||
+          route.output.id.join() !== emitter.id.join())) {
+        link.post({ op: "stop" });
+        return;
+      }
+      Object.assign(panel, {
+        connection: event.panelConnection, kind: "ble", profile: "Panel", ready: true,
+      });
+      Object.assign(link, {
+        connection: event.connection, kind: "ble", ready: true,
+        profile: route.direct ? "Direct" : "Bridge", hasReplies: route.replies,
+        detected: route.detected, status: route.status,
+      });
+      if (route.direct) link.codec = {};
+      else link.setCodec(route.scope);
+      panelGroup = route.panelGroup;
+      input.reset(panelGroup);
+      binding = { codec: link.codec, output: route.output };
+      render();
+    };
+    link.post({ op: "resume" });
+  }
   window.addEventListener("pagehide", () => {
+    if (binding && window.lumaNativeFollow) return;
     stopFollowing();
     panel.close();
     link.close();

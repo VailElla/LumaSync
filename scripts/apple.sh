@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 out="$PWD/.build/darwin"
 project=App/apple/LumaSync.xcodeproj
 python3 scripts/desktop.py darwin
+cargo rustc --locked --manifest-path rust/Cargo.toml --release --lib --crate-type staticlib
+swiftc -D FOLLOW_SIMULATION -import-objc-header App/apple/Core.h App/apple/Follow.swift \
+  tests/FollowSimulation.swift rust/target/release/liblumasync.a -o "$out/follow-test"
+"$out/follow-test"
 xcodebuild -quiet -project "$project" -scheme LumaSync -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$out/device" \
   CODE_SIGNING_ALLOWED=NO build
@@ -20,6 +24,7 @@ cp "$out/THIRD-PARTY.txt" "$app/Contents/Resources/"
 test -s "$app/Contents/Resources/AppIcon.icns"
 ios="$out/device/Build/Products/Release-iphoneos/LumaSync.app"
 test -s "$ios/Assets.car"
+test "$(plutil -extract UIBackgroundModes.0 raw "$ios/Info.plist")" = bluetooth-central
 test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$ios/Info.plist")" = AppIcon
 # Xcode 27 lipo accepts one architecture per verification.
 for arch in arm64 x86_64; do

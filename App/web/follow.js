@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+// Runs in the iOS application process. All calls are synchronous on the
+// CoreBluetooth delegate queue, including sequence reservation and expiry.
+globalThis.Follow = class {
+  constructor() {
+    this.input = new Wire.PanelInput();
+    this.jobs = [];
+  }
+  bind(route) {
+    this.stop();
+    this.route = route;
+    this.input.select(route.panelGroup);
+  }
+  stop() {
+    this.jobs = this.jobs.filter((item) => item.manual);
+    this.route = null;
+    this.input.select();
+  }
+  disconnectInput() {
+    this.stop();
+    this.input.reset();
+  }
+  disconnectOutput() {
+    this.stop();
+    this.lost();
+  }
+  lost() {
+    // An ATT write already handed off may have reached the lamp.
+    this.flight = null;
+    this.jobs = this.jobs.filter((item) => !item.manual);
+  }
+  snapshot() {
+    const { cursor, progress, recent, latest } = this.input;
+    return JSON.stringify({
+      route: this.route, cursor, progress, recent: [...recent], latest,
+    });
+  }
+  restore(json) {
+    const { route, cursor, progress, recent, latest } = JSON.parse(json);
+    this.bind(route);
+    Object.assign(this.input, { cursor, progress, recent: new Map(recent), latest });
+    return route;
+  }
+  panel(bytes, now = Date.now()) {
+    const route = this.route;
+    const values = this.input.push(bytes);
+    for (const value of values) {
+      if (!route) continue;
+      const expires = now + 8000;
+      if (route.direct) {
+        for (const intent of Luma.rust("panelChanges", { panel: value })) {
+          const barrier = this.jobs.findLastIndex((item) => item.manual);
+          this.jobs = this.jobs.filter((item, i) =>
+            i <= barrier || (intent.command !== "off" && item.intent.command !== intent.command),
+          );
+          this.jobs.push({ intent, expires });
+        }
+      } else {
+        const { on, dim, cct } = value;
+        const bytes = new Wire.SerialBridgeV1(route.scope).light({
+          ...route.output, on, dim, cct,
+        });
+        this.jobs = this.jobs.filter((item) => item.manual);
+        this.jobs.push({ bytes, expires, replies: route.replies, scope: route.scope });
+      }
+    }
+    return values.length > 0;
+  }
+  manual(bytes, direct, scope, replies, expires) {
+    if (!direct && bytes[1] === 177)
+      this.jobs = this.jobs.filter((item) => item.manual);
+    this.jobs.push({ bytes, direct, scope, replies, expires, manual: true });
+  }
+  next(now = Date.now()) {
+    if (this.flight) return;
+    while (this.jobs.length) {
+      const job = this.jobs.shift();
+      if (job.expires <= now) {
+        if (job.manual) return { expired: true };
+        continue;
+      }
+      let bytes = job.bytes;
+      const direct = job.manual ? job.direct : this.route.direct;
+      if (direct) {
+        bytes ??= Luma.rust("advertisement", {
+          output: this.route.output, seq: this.seq ?? this.route.seq, intent: job.intent,
+        });
+        // Both the foreground and the background use this single counter.
+        bytes[8] = this.seq ?? bytes[8];
+        this.seq = (bytes[8] + 1) & 255;
+      }
+      const stream = job.replies && !direct
+        ? new Wire.ResponseStream(new Wire.SerialBridgeV1(job.scope)) : null;
+      this.flight = { manual: job.manual, direct, stream, cmd: bytes[1] };
+      return { bytes, expires: job.expires, seq: this.seq };
+    }
+  }
+  // GATT completion and a bridge response may arrive in either order.
+  written() {
+    if (!this.flight) return;
+    const flight = this.flight;
+    flight.written = true;
+    if (!flight.stream || flight.replied) this.flight = null;
+    return !!(flight.manual && flight.direct);
+  }
+  response(bytes) {
+    const flight = this.flight;
+    if (!flight?.stream) return true;
+    for (const r of flight.stream.push(bytes)) {
+      if (flight.cmd === 182 ? r.cmd === 185 && r.info : r.ack && r.cmd === flight.cmd) {
+        flight.replied = true;
+        if (flight.written) this.flight = null;
+      }
+    }
+    // A follow ACK must never settle a manual request waiting in the UI.
+    return !!flight.manual;
+  }
+};

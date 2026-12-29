@@ -16,7 +16,7 @@ const temp = "F0BE080102010A01282B048B";
 const off = "F0BE080102030A000541016C";
 const multiple = "F0BE080102010A01052E0712";
 
-async function client(t, relay = false, locale = "zh-CN") {
+async function client(t, relay = false, locale = "zh-CN", nativeFollow = false) {
   const page = await browser.newPage({
     locale,
     isMobile: true,
@@ -29,7 +29,8 @@ async function client(t, relay = false, locale = "zh-CN") {
     assert.deepEqual(errors, []);
   });
   page.setDefaultTimeout(4500);
-  await page.addInitScript((relay) => {
+  await page.addInitScript(({ relay, nativeFollow }) => {
+    window.lumaNativeFollow = nativeFollow;
     window.sent = [];
     window.requests = [];
     window.hold = false;
@@ -59,7 +60,7 @@ async function client(t, relay = false, locale = "zh-CN") {
     if (relay)
       window.webkit = { messageHandlers: { lighting: { postMessage: mock } } };
     else window.AndroidBridge = { postMessage: (s) => mock(JSON.parse(s)) };
-  }, relay);
+  }, { relay, nativeFollow });
   await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
   const control = (id) => page.locator('[data-action="' + id + '"]').first();
   const click = (id) => control(id).click();
@@ -745,4 +746,27 @@ test("returning to a saved lamp never repeats pairing or moves a binding across 
       [65, 1],
     ],
   );
+});
+
+test("iOS hands the route to the app and never sends buffered input twice", async (t) => {
+  const ui = await client(t, true, "en-US", true);
+  await ui.pair();
+  await ui.follow();
+  const binding = await ui.page.evaluate(() => requests.find((r) => r.op === "follow"));
+  assert.equal(binding.route.direct, true);
+  assert.equal(binding.route.panelGroup, 10);
+  assert.equal(binding.route.output.group, 1);
+  assert.equal(binding.route.output.id.length, 3);
+  await ui.send(multiple);
+  assert.equal((await ui.packets()).length, 2);
+  await ui.page.reload();
+  await ui.page.evaluate(async (binding) => {
+    await lumaReady;
+    lumaEvent({ ...binding, type: "resumed" });
+  }, binding);
+  await ui.click("handheld");
+  await ui.send(dim);
+  await ui.click("follow");
+  assert.deepEqual(await ui.packets(), []);
+  assert.deepEqual(await ui.page.evaluate(() => requests.map((r) => r.op)), ["resume", "stop"]);
 });

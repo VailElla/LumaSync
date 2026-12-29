@@ -75,7 +75,7 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: rustup component add rust-docs
       - run: swift test
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios
       - run: bash scripts/apple.sh
       - run: python3 tests/cli.py .build/darwin/lumasync
       - uses: actions/upload-artifact@v7

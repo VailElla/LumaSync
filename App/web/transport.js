@@ -196,6 +196,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.onEvent({ ...e, name });
         return;
       }
+      if (e.type === "interrupted") {
+        this.pending?.fail(Error("Disconnected"));
+        return;
+      }
       if (e.type === "published") {
         if (this.direct) this.pending?.accept();
         return;
@@ -369,6 +373,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.post({
             op: kind === "serial" ? "serial" : "scan",
             profile,
+            scope,
             service,
             write,
             notify,
