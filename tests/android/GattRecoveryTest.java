@@ -33,24 +33,30 @@ public final class GattRecoveryTest implements GattRecovery.Driver {
         GattRecoveryTest light = new GattRecoveryTest();
         panel.recovery.lost(); // No retry of a failed initial selection.
         assert panel.task == null && panel.failures == 1;
-        panel.recovery.ready();
-        light.recovery.ready();
+        int original = panel.recovery.ready();
+        int output = light.recovery.ready();
+        assert panel.recovery.accepts(original);
         panel.recovery.lost();
+        assert !panel.recovery.accepts(original) && light.recovery.accepts(output);
         panel.recovery.lost();
         panel.advance(1000);
+        assert !panel.recovery.accepts(original);
         assert panel.attempts == 1 && panel.interruptions == 1;
         assert light.attempts == 0 && light.task == null;
         panel.recovery.lost(); // Service discovery timed out.
         panel.advance(2000);
-        panel.recovery.ready(); // CCCD accepted. Reset backoff.
+        int recovered = panel.recovery.ready(); // CCCD accepted. Reset backoff.
+        assert panel.recovery.accepts(recovered) && !panel.recovery.accepts(original);
+        assert light.recovery.accepts(output);
         panel.recovery.lost();
         panel.advance(1000);
         assert panel.interruptions == 2;
         panel.recovery.lost();
         Runnable stale = panel.task;
         panel.recovery.reset(); // User pressed Stop, then opened a new session.
-        assert panel.task == null;
-        panel.recovery.ready();
+        assert panel.task == null && !panel.recovery.accepts(recovered);
+        int reopened = panel.recovery.ready();
+        assert panel.recovery.accepts(reopened) && !panel.recovery.accepts(recovered);
         panel.recovery.lost();
         stale.run();
         assert panel.attempts == 3;
@@ -62,6 +68,7 @@ public final class GattRecoveryTest implements GattRecovery.Driver {
         }
         light.recovery.lost();
         assert light.attempts == 5 && light.interruptions == 1;
+        assert !light.recovery.accepts(output);
         assert light.failures == 1 && light.task == null;
         System.out.println("Independent GATT retry, reset, cancellation and exhaustion passed");
     }

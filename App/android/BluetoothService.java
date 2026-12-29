@@ -211,6 +211,14 @@ public final class BluetoothService extends Service {
         Radio radio=choose(req);
         String op = req.getString("op");
         if (!"scan".equals(op) && radio.connection != req.optInt("connection")) return;
+        if ("write".equals(op) && !radio.recovery.accepts(req.optInt("generation"))) return;
+        if (("write".equals(op) || "advertise".equals(op)) && req.has("panelGeneration")
+            && !panel.recovery.accepts(req.optInt("panelGeneration"))) {
+            // A panel loss can race an already posted change. Release the
+            // pending request without taking the independent output offline.
+            radio.emit("discarded");
+            return;
+        }
         switch (op) {
             case "close": if(pending!=null && choose(pending)==radio)pending=null; radio.close(); break;
             case "scan":
@@ -425,10 +433,10 @@ public final class BluetoothService extends Service {
         }
         void ready() {
             handler.removeCallbacks(timeout);
-            recovery.ready();
+            int generation = recovery.ready();
             if (wake != null && wake.isHeld()) wake.release();
             retrying = false;
-            emit("ready", "detected", inspecting);
+            emit("ready", "detected", inspecting, "generation", generation);
             updateService();
         }
         private void withGatt(BluetoothGatt g, Runnable fn) {
@@ -467,13 +475,19 @@ public final class BluetoothService extends Service {
                 if (svc==null) {if (retrying) lost(); else error("Service not found");return;}
                 if (!"panel".equals(channel)) {
                     writer=svc.getCharacteristic(writeID);
-                    if (writer==null || (writer.getProperties()&12)==0) {error("Writable characteristic not found");return;}
+                    if (writer==null || (writer.getProperties()&12)==0) {
+                        if (retrying) lost(); else error("Writable characteristic not found");
+                        return;
+                    }
                 }
                 if (notifyID==null) {ready();return;}
                 reader=svc.getCharacteristic(notifyID);
                 if (reader==null || !g.setCharacteristicNotification(reader,true)) {lost();return;}
                 BluetoothGattDescriptor cccd=reader.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"));
-                if (cccd==null) {error("Notification descriptor missing");return;}
+                if (cccd==null) {
+                    if (retrying) lost(); else error("Notification descriptor missing");
+                    return;
+                }
                 cccd.setValue((reader.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0 ?
                     BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:BluetoothGattDescriptor.ENABLE_INDICATION_VALUE);
                 if (!g.writeDescriptor(cccd)) lost();
@@ -490,7 +504,6 @@ public final class BluetoothService extends Service {
             withGatt(g,()->{if(c==reader && !retrying) {awake(10000); emit("data","hex",hex(data));}});
         }
         void write(byte[] data) {
-            if (retrying) return; // Drop a write posted before the disconnect callback.
             if(gatt==null || writer==null || writing) {error("GATT unavailable or busy");return;}
             awake(10000);
             writer.setWriteType((writer.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?

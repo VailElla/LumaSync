@@ -507,7 +507,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (link.codec !== current.codec || !link.output || !panel.ready)
         throw Error("Disconnected");
       const frame = link.codec.light(fields);
-      panelWrite = link.hasReplies ? link.request(frame) : link.send(frame);
+      panelWrite = link.hasReplies
+        ? link.request(frame, undefined, undefined, current)
+        : link.send(frame, current);
       await panelWrite;
       if (binding !== current) return;
       target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
@@ -667,7 +669,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         const { mask, gid, mode } = displayedLight();
         input.discardPartial();
         pending = null;
-        binding = { codec: link.codec, output: { mask, gid, mode } };
+        binding = {
+          codec: link.codec,
+          panelGeneration: panel.generation,
+          output: { mask, gid, mode },
+        };
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
       }
@@ -2263,9 +2269,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   });
   async function send(frame, confirmText) {
     const current = link.codec,
+      generation = link.generation,
       session = link.profile;
     const perform = async () => {
-      if (!link.ready || current !== link.codec || link.profile !== session)
+      if (!link.ready || current !== link.codec || link.profile !== session ||
+          generation !== link.generation)
         throw Error("Connection changed");
       if (busy) throw Error("Device busy");
       busy = true;

@@ -145,6 +145,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     idle() {
       ++this.connection;
+      this.generation = undefined;
       this.listeners?.abort();
       this.listeners = null;
       clearTimeout(this.timer);
@@ -194,6 +195,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         // The native service owns retry timing. Retain only the selection.
         clearTimeout(this.timer);
         this.ready = false;
+        this.generation = undefined;
         this.connecting = this.reconnecting = true;
         this.pending?.fail(Error("Disconnected"));
         this.keys.clear();
@@ -206,6 +208,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         const name = this.name;
         this.close();
         this.onEvent({ ...e, name });
+        return;
+      }
+      if (e.type === "discarded") {
+        this.pending?.fail(Error("Connection changed"));
         return;
       }
       if (e.type === "published") {
@@ -221,6 +227,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.setCodec("include");
         }
         clearTimeout(this.timer);
+        this.generation = e.generation;
         this.ready = true;
         this.scanning = this.connecting = this.reconnecting = false;
       }
@@ -253,7 +260,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     // The controller can acknowledge a command without confirming actual light output.
     // Keep just one unlabelled ACK in flight across the UI and the desktop CLI.
-    request(frame, timeout = 3000, written) {
+    request(frame, timeout = 3000, written, source) {
       if (!this.bridge || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
       // An unsolicited or partially buffered B9 cannot complete a fresh query.
@@ -286,7 +293,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           () => request.fail(Error("No controller reply")),
           timeout,
         );
-        this.send(frame).then(() => {
+        this.send(frame, source).then(() => {
           if (this.pending === request) written?.();
         }, request.fail);
       });
@@ -335,6 +342,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             this.post({
               op: viaRelay ? "write" : "advertise",
               hex: hex(packet),
+              ...(window.AndroidBridge && { panelGeneration: source?.panelGeneration }),
               expiresAt: guard.expiresAt,
             });
           } catch (error) {
@@ -541,7 +549,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.connectingNow();
       this.post({ op: "select", id });
     }
-    async send(frame) {
+    async send(frame, source) {
       if (this.profile === "Panel" || !this.ready || this.busy)
         throw Error("Device unavailable or busy");
       if (this.profile === "Bridge") {
@@ -556,6 +564,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.post({
           op: this.profile === "E" ? "advertise" : "write",
           hex: hex(frame),
+          ...(window.AndroidBridge && {
+            generation: this.generation,
+            panelGeneration: source?.panelGeneration,
+          }),
         });
         return;
       }

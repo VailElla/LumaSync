@@ -48,7 +48,7 @@ async function client(t, relay = false, locale = "zh-CN") {
             id: 0,
           });
       }
-      if (op === "select") emit({ type: "ready" });
+      if (op === "select") emit({ type: "ready", generation: channel === "panel" ? 4 : undefined });
       if (op === "write" || op === "advertise") {
         if (channel !== "light" || op !== (relay ? "write" : "advertise"))
           throw Error("Output crossed to handheld or wrong transport");
@@ -758,6 +758,7 @@ test("Android keeps a hidden session live and drops the binding on link loss", a
   });
   await ui.send(dim);
   assert.equal((await ui.sent(3)).at(-1)[14], 67);
+  assert.equal(await ui.page.evaluate(() => requests.at(-1).panelGeneration), 4);
   await ui.hold();
   await ui.send(multiple);
   await ui.sent(4);
@@ -766,9 +767,9 @@ test("Android keeps a hidden session live and drops the binding on link loss", a
     lumaEvent({ channel: "panel", type: "reconnecting" }),
   );
   assert.match(await ui.page.locator("#panel").innerText(), /正在重新连接/);
-  await ui.ack();
+  await ui.page.evaluate(() => lumaEvent({ channel: "light", type: "discarded" }));
   await ui.send(off);
-  await ui.page.evaluate(() => lumaEvent({ channel: "panel", type: "ready" }));
+  await ui.page.evaluate(() => lumaEvent({ channel: "panel", type: "ready", generation: 5 }));
   await ui.send(temp.slice(12));
   await ui.send(dim);
   assert.match(await ui.control("follow").innerText(), /开始联动/);
@@ -776,6 +777,7 @@ test("Android keeps a hidden session live and drops the binding on link loss", a
   await ui.click("follow");
   await ui.send(off);
   assert.equal((await ui.sent(5)).at(-1)[14], 66);
+  assert.equal(await ui.page.evaluate(() => requests.at(-1).panelGeneration), 5);
   await ui.page.evaluate(() => {
     for (const channel of ["panel", "light"]) lumaEvent({ channel, type: "closed" });
   });

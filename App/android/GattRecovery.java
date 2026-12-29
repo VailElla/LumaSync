@@ -15,13 +15,21 @@ final class GattRecovery {
     private final Driver driver;
     private boolean established;
     private int retries;
+    private int generation;
     private Runnable pending;
 
     GattRecovery(Driver driver) { this.driver = driver; }
 
-    void ready() {
+    int ready() {
         reset();
         established = true;
+        return ++generation;
+    }
+
+    // A selection survives recovery, but a write queued by the WebView
+    // belongs only to the GATT subscription that produced it.
+    boolean accepts(int id) {
+        return established && retries == 0 && generation == id;
     }
 
     void reset() {
