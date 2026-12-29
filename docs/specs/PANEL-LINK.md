@@ -47,7 +47,7 @@ Moving to the background, locking the screen and reopening the UI keep an active
 
 ## Direct lamp route
 
-The handheld is the input. For lights using the [manufacturer format](BLE-TRANSPORT-SPEC.md#white-light-packets), the app publishes commands itself on Windows or Android. Apple clients can use a [Windows relay](../architecture/CROSS-PLATFORM.md#white-light-output-without-a-controller). No `B1` write to the handheld is part of this route. A lamp must first be paired to the sender and its selected group.
+The handheld is the input. Windows and Android publish the [manufacturer format](BLE-TRANSPORT-SPEC.md#white-light-packets). Apple clients can publish the [experimental short UUID format](BLE-TRANSPORT-SPEC.md#experimental-mobile-transmitter-contract) in the foreground or explicitly select a [Mac or Windows relay](../architecture/CROSS-PLATFORM.md#white-light-output-without-a-controller). Mac uses the same experimental format, Windows the manufacturer format. No `B1` write to the handheld is part of this route. A lamp must first be paired to the sender and its selected group.
 
 For example, bind input A (10) to lamp group 1. The 4300 K touch event produces only command `46`, step 42 (4296 K on the wire). The 52% touch event produces only `43` with value 52. A power-off event produces only `42`. A combined change to on, 4600 K and 5% yields `41`, `46` step 50 and `43` value 5 in that order. Only lamp packets consume the lamp sequence number. The handheld sequence is used independently to suppress duplicate input.
 
