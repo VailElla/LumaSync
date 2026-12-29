@@ -180,11 +180,11 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard CommandLine.arguments.contains("--self-test") else { return }
     var finalPage = "devices"
+    let landscape = CommandLine.arguments.contains("--landscape")
     #if targetEnvironment(simulator)
     finalPage = ["lights","timeline","scenes","settings","setup","handheld"].first {
       CommandLine.arguments.contains("--show-" + $0)
     } ?? "devices"
-    let landscape = CommandLine.arguments.contains("--landscape")
     if let scene = webView.window?.windowScene {
       scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeLeft : .portrait)) {
         print("Simulator orientation request: \($0.localizedDescription)")
@@ -215,6 +215,25 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
           };
         };
         const geometry = {};
+        // Rotation can update the CSS viewport before WebKit resizes the
+        // visible viewport and fixed body. Never wait on the navigation itself.
+        if (\(landscape)) {
+          geometry.beforeRotationCheck = layout();
+          const deadline = performance.now() + 10000;
+          let previous = "", stable = 0;
+          while (stable < 3 && performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+            const {clientWidth: w, clientHeight: h} = document.documentElement;
+            const body = document.body.getBoundingClientRect();
+            const ready = w > h && w === innerWidth && h === innerHeight &&
+              Math.abs(visualViewport.width - w) <= 1 && Math.abs(visualViewport.height - h) <= 1 &&
+              Math.abs(body.width - w) <= 1 && Math.abs(body.height - h) <= 1;
+            const size = w + "x" + h;
+            stable = ready ? (previous === size ? stable + 1 : 1) : 0;
+            previous = size;
+          }
+          if (stable < 3) audit.rotation = ["Landscape viewport did not settle"];
+        }
         const check = (name) => {
           const rect = main.getBoundingClientRect();
           const tabs = nav.getBoundingClientRect();
@@ -289,10 +308,6 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         document.getElementById("toast").hidden=true;
         result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.broadcast && result.panel &&
           result.noOutput && result.steps === 1 && result.confirm && result.draft === '37' && result.legal > 0;
-        if (geometry.failure) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          geometry.afterDelay = layout();
-        }
         return JSON.stringify(result);
       })()
       """
