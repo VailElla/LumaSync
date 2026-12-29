@@ -49,8 +49,10 @@ public final class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                 boolean contact = "mailto".equals(req.getUrl().getScheme());
-                boolean issues = "https://github.com/VailElla/LumaSync/issues/new".equals(req.getUrl().toString());
-                if (req.hasGesture() && (contact || issues)) {
+                String url = req.getUrl().toString();
+                boolean github = "https://github.com/VailElla/LumaSync".equals(url)
+                        || "https://github.com/VailElla/LumaSync/issues/new".equals(url);
+                if (req.hasGesture() && (contact || github)) {
                     Intent intent = new Intent(contact ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW,req.getUrl());
                     try { startActivity(intent); } catch (android.content.ActivityNotFoundException ignored) {}
                 }
