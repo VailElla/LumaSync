@@ -323,7 +323,7 @@ public final class MainActivity extends Activity {
                     writer=svc.getCharacteristic(writeID);
                     if (writer==null || (writer.getProperties()&12)==0) {error("Writable characteristic not found");return;}
                 }
-                if (notifyID==null) {emit("ready");return;}
+                if (notifyID==null) {emit("ready","writeEvents",true);return;}
                 reader=svc.getCharacteristic(notifyID);
                 if (reader==null || !g.setCharacteristicNotification(reader,true)) {error("Notify unavailable");return;}
                 BluetoothGattDescriptor cccd=reader.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"));
@@ -334,7 +334,7 @@ public final class MainActivity extends Activity {
             });
         }
         @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status) {
-            withGatt(g,()->{if(status==0) emit("ready","detected",inspecting);else error("Subscription rejected");});
+            withGatt(g,()->{if(status==0) emit("ready","detected",inspecting,"writeEvents",true);else error("Subscription rejected");});
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c) {
             byte[] data=c.getValue().clone();
@@ -352,7 +352,17 @@ public final class MainActivity extends Activity {
             if(!writing)error("Write rejected");
         }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status) {
-            withGatt(g,()->{writing=false;if(status!=0)error("Write failed");else emit("notice","text","GATT · written");});
+            withGatt(g,()->{writing=false;if(status!=0)error("Write failed");else emit("written");});
+        }
+        // Match the Windows publisher and relay. The complete AD element
+        // includes a four-byte header before the manufacturer payload.
+        private int repeatMillis(byte command) {
+            switch (command) {
+                case 0x10: return 1200;
+                case 0x43:
+                case 0x46: return 120;
+                default: return 350;
+            }
         }
         void advertise(byte[] data) {
             if(!beacon || advertiser==null || data.length!=20 || data[0]!=19 || data[1]!=-1 || data[2]!=78 || data[3]!=0) {
@@ -370,7 +380,7 @@ public final class MainActivity extends Activity {
                             advertising=null;
                             emit("published");
                         } catch (RuntimeException e) {error("Advertising failed");}
-                    }, data[14]==0x10 ? 1200 : 350);
+                    }, repeatMillis(data[14]));
                 }
                 @Override public void onStartFailure(int code){if(advertising==this)error("Advertising failed");}
             };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use lumasync::{
     direct::{manufacturer, Command::*, Output},
-    wire::{hex, parse, read_panel},
+    wire::{hex, maxim, parse, read_panel},
 };
 
 const LAMP: Output = Output {
@@ -94,5 +94,20 @@ fn panel_replay_targets_the_lamp_group_and_only_changed_fields() {
         assert_eq!(panel.commands(), vec![Off]);
         panel.changed = 6;
         assert!(panel.commands().is_empty());
+    }
+}
+
+#[test]
+fn panel_preserves_every_percent_including_zero_independently_of_power() {
+    for level in 0..=100 {
+        let mut event = [0xf0, 0xbe, 8, 1, 2, level, 10, 1, level, 46, 2, 0];
+        event[11] = maxim(&event[..11]);
+        let panel = read_panel(&event).unwrap();
+        assert_eq!(panel.commands(), [Dim(level)]);
+        let packet = LAMP.packet(level, panel.commands()[0]).unwrap();
+        assert_eq!(
+            &manufacturer(&packet).unwrap()[10..],
+            &[0x43, 0, 1, 0, level, 0]
+        );
     }
 }

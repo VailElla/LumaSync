@@ -456,3 +456,31 @@ test("old Web Bluetooth callbacks cannot publish after reconnecting the same han
     "Stop following",
   );
 });
+
+test("a Windows slider revokes a stale adapter wait and releases only the final zero", async (t) => {
+  const f = await fixture(t);
+  const ui = await f.open();
+  await ui.click("adjust");
+  const hold = f.pause(({ waiting }) => waiting);
+  const range = ui.page.locator("#l-dim");
+  await range.evaluate((el) => {
+    el.value = 100;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await hold.entered;
+  await range.evaluate((el) => {
+    for (const level of [80, 50, 9, 1, 0]) {
+      el.value = level;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await f.until(() => f.revoked.length === 1);
+  hold.resume();
+  await f.until(() => f.packets.length);
+  assert.deepEqual(f.dropped, f.revoked);
+  assert.deepEqual(
+    f.packets.map((p) => p.slice(14)),
+    [[67, 0, 1, 0, 0, 0]],
+  );
+});
