@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         viewport = new FrameLayout(this);
-        viewport.setBackgroundColor(0xff101216);
+        viewport.setBackgroundColor(getColor(R.color.surface));
         if (Build.VERSION.SDK_INT >= 35) {
             viewport.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars()

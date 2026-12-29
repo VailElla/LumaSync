@@ -57,7 +57,7 @@ public final class BluetoothService extends Service {
     private void createRuntime() {
         context = new MutableContextWrapper(getApplicationContext());
         web = new WebView(context);
-        web.setBackgroundColor(0xff101216);
+        web.setBackgroundColor(getColor(R.color.surface));
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -83,8 +83,9 @@ public final class BluetoothService extends Service {
                 String url = req.getUrl().toString();
                 if (url.startsWith(ORIGIN)) {
                     String file = url.substring(ORIGIN.length());
-                    if (file.matches("[a-z]+\\.(html|js|css)")) {
-                        String type = file.endsWith(".js") ? "application/javascript" :
+                    boolean artwork = file.equals("lumasync.svg") || file.equals("fixtures.svg");
+                    if (artwork || file.matches("[a-z]+\\.(html|js|css)")) {
+                        String type = artwork ? "image/svg+xml" : file.endsWith(".js") ? "application/javascript" :
                             file.endsWith(".css") ? "text/css" : "text/html";
                         try { return new WebResourceResponse(type,"utf-8",getAssets().open(file)); }
                         catch (IOException ignored) {}
@@ -124,7 +125,7 @@ public final class BluetoothService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BluetoothService.class)
             .setAction(STOP), flags);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.mark)
+            .setSmallIcon(R.drawable.ic_stat_lumasync)
             .setContentTitle("LumaSync")
             .setContentText(getString(panel.retrying || radio.retrying ?
                 R.string.bluetooth_reconnecting : R.string.bluetooth_active))

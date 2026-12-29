@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 360" width="600" height="360">
+  <title>Two studio lights, one pool of light</title>
+  <defs>
+    <linearGradient id="aluminium">
+      <stop stop-color="#213a52"/>
+      <stop offset=".06" stop-color="#678ba4"/>
+      <stop offset=".21" stop-color="#34516a"/>
+      <stop offset=".47" stop-color="#1e354d"/>
+      <stop offset=".76" stop-color="#0b1b32"/>
+      <stop offset=".94" stop-color="#132c47"/>
+      <stop offset="1" stop-color="#587595"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#72d6e9"/><stop offset=".2" stop-color="#558fa4"/>
+      <stop offset=".56" stop-color="#173349"/><stop offset=".86" stop-color="#2c5872"/>
+      <stop offset="1" stop-color="#8ac8e6"/>
+    </linearGradient>
+    <linearGradient id="mint" x1=".29" y1=".07" x2=".67" y2=".99">
+      <stop stop-color="#cdfff6" stop-opacity=".97"/>
+      <stop offset=".17" stop-color="#52ffe6" stop-opacity=".67"/>
+      <stop offset=".55" stop-color="#03e5bb" stop-opacity=".16"/>
+      <stop offset=".82" stop-color="#18ffe7" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="azure" x1=".71" y1=".07" x2=".33" y2=".99">
+      <stop stop-color="#daffff" stop-opacity=".97"/>
+      <stop offset=".17" stop-color="#84ebff" stop-opacity=".8"/>
+      <stop offset=".55" stop-color="#298eff" stop-opacity=".25"/>
+      <stop offset=".82" stop-color="#108aff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="pool">
+      <stop stop-color="#e4ffff"/><stop offset=".24" stop-color="#63f6ff" stop-opacity=".75"/>
+      <stop offset=".61" stop-color="#1bc4ff" stop-opacity=".24"/><stop offset="1" stop-color="#128eff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bloom">
+      <stop stop-color="#ffffff"/><stop offset=".4" stop-color="#c5ffff" stop-opacity=".78"/>
+      <stop offset="1" stop-color="#20ecff" stop-opacity="0"/>
+    </radialGradient>
+    <g id="light">
+      <!-- Stepped barrel with a recessed rear cap and machined cooling grooves. -->
+      <path d="M-42-83V-99C-42-117 42-117 42-99V-83Z" fill="url(#aluminium)" stroke="#7facc0"/>
+      <ellipse cy="-96" rx="42" ry="13" fill="#0a1d30" stroke="#46708b"/>
+      <path d="M-66-30V-80C-66-108 66-108 66-80V-30Z" fill="url(#aluminium)" stroke="#6b93aa" stroke-width="1.5"/>
+      <path d="M-66-80C-66-51 66-51 66-80" fill="none" stroke="#93b6c7" stroke-opacity=".54"/>
+      <path d="M-59-72V-49M-52-66V-43M-44-63V-40M-35-60V-37M-25-58V-35M-14-56V-33M-3-55V-32M8-55V-32M19-56V-33M30-58V-35M40-60V-37M49-64V-41M57-69V-46" fill="none" stroke="#071626" transform="translate(0 3)" stroke-width="3.5" stroke-linecap="round" opacity=".74"/>
+      <path d="M-78-8L-67-50C-67-20 67-20 67-50L78-8Z" fill="url(#aluminium)" stroke="#5f91a9" stroke-width="1.4"/>
+      <path d="M-69-44C-69-12 69-12 69-44" stroke="#55fce5" stroke-width="2" fill="none"/>
+      <path d="M-72-32C-72-1 72-1 72-32M-74-25C-74 7 74 7 74-25" fill="none" stroke="#04101f" opacity=".7" stroke-width="2"/>
+      <path d="M-80 0Q-80-10-77-14C-75 17 75 17 77-14Q80-10 80 0Z" fill="url(#rim)" stroke="#7caabb" stroke-width="1.5"/>
+      <ellipse rx="80" ry="26" fill="#071626" stroke="#8fc8d9" stroke-width="2"/>
+      <ellipse rx="73" ry="22" fill="url(#rim)" stroke="#457a94" stroke-width="1.5"/>
+      <ellipse rx="65" ry="19" fill="#fff" stroke="#affff9" stroke-width="3"/>
+      <ellipse rx="102" ry="39" fill="url(#bloom)" opacity=".76"/>
+      <ellipse rx="53" ry="13" fill="white"/>
+    </g>
+  </defs>
+  <ellipse cx="300" cy="284" rx="290" ry="69" fill="url(#pool)" opacity=".38"/>
+  <g stroke="#79ecff" fill="none">
+    <ellipse cx="300" cy="282" rx="228" ry="50" stroke-opacity=".18"/>
+    <ellipse cx="300" cy="282" rx="175" ry="38" stroke-opacity=".38" stroke-dasharray="3 7"/>
+    <path d="M135 282a165 34 0 0 0 165 34m0-68a165 34 0 0 1 165 34" stroke-width="2" opacity=".66"/>
+  </g>
+  <path fill="url(#mint)" d="M116 151L228 101L483 278Q343 331 193 289Z"/>
+  <path fill="url(#azure)" d="M484 151L372 101L117 278Q257 331 407 289Z"/>
+  <use xlink:href="#light" transform="translate(172 126) rotate(-25)"/>
+  <use xlink:href="#light" transform="translate(428 126) rotate(25) scale(-1 1)"/>
+  <ellipse cx="300" cy="281" rx="147" ry="27" fill="url(#pool)"/>
+  <ellipse cx="300" cy="265" rx="61" ry="60" fill="url(#bloom)" opacity=".43"/>
+  <path d="M300 225Q307 257 336 264Q307 271 300 303Q293 271 264 264Q293 257 300 225" fill="#f4ffff"/>
+</svg>

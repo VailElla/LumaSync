@@ -93,9 +93,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   const title = (body) => `<h2>${body}</h2>`;
   const icons = {
     devices:
-      "M12 2v3M4.9 5.1l2.2 2.2M19.1 5.1l-2.2 2.2M3 13H1m22 0h-2M9 19h6M10 22h4M8 16a6 6 0 1 1 8 0",
-    lights: "M3 6h18M3 12h18M3 18h18M8 4v4M15 10v4M10 16v4",
-    timeline: "M3 4v16M7 5h13v4H7zM7 12h6v4H7zM16 12h5v4h-5z",
+      "M7 4h10l3 8H4l3-8zM7 16l-2 3m12-3 2 3M12 16v5",
+    lights: "M3 8h3m5 0h10M3 16h10m5 0h3M11 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+    timeline: "M3 6v12m4-8v4m5-10v16m5-12v8m4-6v4",
     scenes: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
     settings:
       "M12 2l3 3 4 .5.5 4L22 12l-2.5 2.5-.5 4-4 .5-3 3-3-3-4-.5-.5-4L2 12l2.5-2.5.5-4L9 5z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
@@ -1404,7 +1404,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             ),
         )
       : `<section class="hero">
-      <div class="fixture" aria-hidden="true"><div class="beam"></div><div class="lamp"></div></div>
+      <div class="fixture" aria-hidden="true"></div>
       <div class="intro"><h2>${home.heading}</h2>
       ${note(home.tip)}
       ${home.action}</div></section>`;

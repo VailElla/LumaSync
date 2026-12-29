@@ -1,3 +1,4 @@
+<p align="center"><img src="App/web/lumasync.svg" width="96" height="96" alt=""></p>
 <h1 align="center">LumaSync</h1>
 
 <p align="center">
@@ -14,7 +15,7 @@
 - **Windows x64** — ZIP 압축을 풀고 `LumaSync.exe`를 실행합니다. Web Bluetooth와 Web Serial을 지원하는 최신 브라우저를 사용하세요.
 - **Android 8+** — APK를 다운로드하여 기기에 직접 설치합니다.
 - **macOS 14+** — 유니버설 DMG는 Apple의 공증을 받지 않았습니다. 먼저 다운로드 출처를 확인하고 DMG의 SHA-256을 릴리스 페이지의 값과 대조하세요. 출처를 신뢰할 수 있고 값이 일치하면 DMG를 열고 LumaSync를 응용 프로그램(Applications) 폴더로 드래그한 다음 실행해 보세요. 차단되면 **시스템 설정 → 개인정보 보호 및 보안**에서 LumaSync에만 **그래도 열기**를 선택하세요. 시스템 전체의 보안 기능은 끄지 마세요.
-- **iOS 17+** — 소스 코드만 제공합니다. 먼저 `python3 scripts/assets.py`를 실행해 리소스를 생성하세요. Xcode에서 `App/apple/LumaSync.xcodeproj` 파일을 열고 본인의 서명 팀을 선택한 다음 직접 서명하여 기기에서 실행하세요.
+- **iOS 17+** — 소스 코드만 제공합니다. 먼저 `python3 -m pip install -r scripts/requirements-icons.txt` → `python3 scripts/assets.py`를 실행해 리소스를 생성하세요. Xcode에서 `App/apple/LumaSync.xcodeproj` 파일을 열고 본인의 서명 팀을 선택한 다음 직접 서명하여 기기에서 실행하세요.
 
 ## 처음 연결하기
 

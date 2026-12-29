@@ -1,0 +1,9 @@
+<resources>
+    <color name="surface">#f4f7fb</color>
+    <style name="LumaTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#006c80</item>
+    </style>
+</resources>

@@ -1,3 +1,4 @@
+<p align="center"><img src="App/web/lumasync.svg" width="96" height="96" alt=""></p>
 <h1 align="center">LumaSync</h1>
 
 <p align="center">
@@ -14,7 +15,7 @@ Dauerlichtsteuerung für **Windows · Android · iOS · macOS**
 - **Windows x64** — Entpacke die ZIP-Datei und starte `LumaSync.exe`. Verwende einen aktuellen Browser, der Web Bluetooth und Web Serial unterstützt.
 - **Android 8+** — Lade die APK herunter und installiere sie manuell auf deinem Gerät.
 - **macOS 14+** — Das universelle DMG wurde von Apple nicht notarisiert. Prüfe zuerst die Quelle und vergleiche die SHA-256-Prüfsumme des DMG mit dem Wert auf der Downloadseite der Version. Wenn die Quelle vertrauenswürdig ist und die Werte übereinstimmen, öffne das DMG, ziehe LumaSync in den Ordner **Programme** (Applications) und versuche, die App zu öffnen. Falls macOS sie blockiert, wähle unter **Systemeinstellungen → Datenschutz & Sicherheit** nur für LumaSync **Dennoch öffnen**. Lass den systemweiten Schutz aktiviert.
-- **iOS 17+** — Nur als Quellcode verfügbar. Erzeuge zuerst die Ressourcen mit `python3 scripts/assets.py`. Öffne `App/apple/LumaSync.xcodeproj` in Xcode, wähle dein Entwicklungsteam aus, signiere die App selbst und starte sie auf deinem Gerät.
+- **iOS 17+** — Nur als Quellcode verfügbar. Erzeuge zuerst die Ressourcen mit `python3 -m pip install -r scripts/requirements-icons.txt` → `python3 scripts/assets.py`. Öffne `App/apple/LumaSync.xcodeproj` in Xcode, wähle dein Entwicklungsteam aus, signiere die App selbst und starte sie auf deinem Gerät.
 
 ## Erste Verbindung
 

@@ -1,3 +1,4 @@
+<p align="center"><img src="App/web/lumasync.svg" width="96" height="96" alt=""></p>
 <h1 align="center">LumaSync</h1>
 
 <p align="center">
@@ -14,7 +15,7 @@
 - **Windows x64** — 解壓縮 ZIP，執行 `LumaSync.exe`。請使用支援 Web Bluetooth 和 Web Serial 的新版瀏覽器。
 - **Android 8+** — 下載 APK，在裝置上手動安裝。
 - **macOS 14+** — 通用版 DMG 未經 Apple 公證。請先確認下載來源，並比對 DMG 的 SHA-256 與發行頁面所列的值。確認來源可信且校驗值相符後，開啟 DMG，將 LumaSync 拖入「應用程式」（Applications），再嘗試開啟。如果系統阻擋，請前往「系統設定 → 隱私權與安全性」，僅針對 LumaSync 選擇「強制打開」（Open Anyway）。請勿關閉全系統的安全防護。
-- **iOS 17+** — 僅提供原始碼。 先執行 `python3 scripts/assets.py` 產生資源。用 Xcode 開啟 `App/apple/LumaSync.xcodeproj`，選取自己的簽署團隊，簽署後在裝置上執行。
+- **iOS 17+** — 僅提供原始碼。 先執行 `python3 -m pip install -r scripts/requirements-icons.txt` → `python3 scripts/assets.py` 產生資源。用 Xcode 開啟 `App/apple/LumaSync.xcodeproj`，選取自己的簽署團隊，簽署後在裝置上執行。
 
 ## 首次連線
 

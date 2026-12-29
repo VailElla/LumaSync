@@ -1,3 +1,4 @@
+<p align="center"><img src="App/web/lumasync.svg" width="96" height="96" alt=""></p>
 <h1 align="center">LumaSync</h1>
 
 <p align="center">
@@ -14,7 +15,7 @@
 - **Windows x64** — ZIP を展開して `LumaSync.exe` を実行します。Web Bluetooth と Web Serial に対応した最新のブラウザを使用してください。
 - **Android 8+** — APK をダウンロードし、端末に手動でインストールします。
 - **macOS 14+** — ユニバーサル版の DMG は Apple の公証を受けていません。まず配布元を確認し、DMG の SHA-256 をリリースページの値と照合してください。配布元が信頼でき、値が一致した場合に限り、DMG を開いて LumaSync を「アプリケーション」（Applications）にドラッグし、起動を試みます。ブロックされた場合は「システム設定 → プライバシーとセキュリティ」で LumaSync に限り「このまま開く」を選びます。システム全体のセキュリティ機能は無効にしないでください。
-- **iOS 17+** — ソースコードのみです。 先に `python3 scripts/assets.py` でリソースを生成します。Xcode で `App/apple/LumaSync.xcodeproj` を開き、自分の開発チームを選択して署名し、端末で実行します。
+- **iOS 17+** — ソースコードのみです。 先に `python3 -m pip install -r scripts/requirements-icons.txt` → `python3 scripts/assets.py` でリソースを生成します。Xcode で `App/apple/LumaSync.xcodeproj` を開き、自分の開発チームを選択して署名し、端末で実行します。
 
 ## 初回接続
 

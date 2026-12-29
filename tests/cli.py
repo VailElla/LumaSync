@@ -143,6 +143,11 @@ def verify(exe):
             for page in ["", "client.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.status == 200 and len(resp.read()) > 300, page
+            for page in ["lumasync.svg", "favicon.ico", "fixtures.svg"]:
+                with opener.open(url+page, timeout=4) as resp:
+                    assert resp.headers.get_content_type() == "image/svg+xml"
+                    assert resp.read() == (pathlib.Path(__file__).resolve().parents[1] / "App/web" /
+                                           ("lumasync.svg" if page == "favicon.ico" else page)).read_bytes()
             def ui(**body):
                 req = urllib.request.Request(url+"session",json.dumps(body).encode(),
                     {"Origin":url.rstrip("/"),"X-LumaSync":"1","Content-Type":"application/json"})
