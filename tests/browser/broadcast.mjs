@@ -846,3 +846,53 @@ test("dragging temperature with the pointer down sends paced previews and commit
   assert.ok(packets[0][17] < packets[1][17]);
   assert.equal(packets[2][17], 100);
 });
+
+test("a release cannot replay a slider preview superseded by handheld power-off", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("lights");
+  await ui.hold();
+  const range = ui.page.locator("#l-dim");
+  await range.evaluate((el) => {
+    for (const level of [40, 80]) {
+      el.value = level;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await ui.send(off);
+  await range.dispatchEvent("change");
+  await ui.ack();
+  assert.equal((await ui.sent(4)).at(-1)[14], 66);
+  await ui.ack();
+  await ui.sent(4);
+});
+
+test("previews respect 50 ms and a distinct release value bypasses the delay", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  const clock = ui.page.clock;
+  const now = Date.now();
+  await clock.install({ time: now });
+  await clock.pauseAt(now + 1000);
+  const edit = (value, event = "input") =>
+    ui.page.locator("#l-dim").evaluate(
+      (el, { value, event }) => {
+        el.value = value;
+        el.dispatchEvent(new Event(event, { bubbles: true }));
+      },
+      { value, event },
+    );
+  const levels = async () => (await ui.packets()).slice(2).map((p) => p[18]);
+  await edit(1);
+  await edit(10);
+  await edit(20);
+  await clock.runFor(49);
+  assert.deepEqual(await levels(), [1]);
+  await clock.runFor(1);
+  assert.deepEqual(await levels(), [1, 20]);
+  await edit(70);
+  await edit(0, "change");
+  await clock.runFor(100);
+  assert.deepEqual(await levels(), [1, 20, 0]);
+});

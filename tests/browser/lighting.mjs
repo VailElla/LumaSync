@@ -492,3 +492,25 @@ test("a controller drag sends before release, coalesces while awaiting ACK and k
   assert.equal((await ui.writes()).length, 4);
   assert.equal(await ui.page.locator("#l-dim").inputValue(), "0");
 });
+
+test("loading another output's scene discards the previous slider queue", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.click("scenes");
+  await ui.page.locator("#scene").fill("Group A");
+  await ui.click("save");
+  await ui.page.locator("#confirm").click();
+  await ui.click("lights");
+  await ui.page.locator("#panel details summary").first().click();
+  await ui.page.locator("#l-gid").fill("11");
+  const slider = ui.page.locator("#l-dim");
+  await slider.fill("60");
+  await slider.fill("90");
+  assert.equal((await ui.writes())[1][4], 11);
+  await ui.click("scenes");
+  await ui.click("load-0");
+  assert.equal(await ui.page.locator("#l-gid").inputValue(), "10");
+  await ui.emit("light", "F0B1");
+  assert.equal((await ui.writes()).length, 2);
+});

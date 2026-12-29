@@ -335,8 +335,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       setup = false;
     }
     if (e.type === "closed" || e.type === "error") {
-      pending = sliderInput = null;
-      stopFollowing();
+      resetOutput();
       shared?.share(false);
       target = null;
       receipt = "";
@@ -407,11 +406,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     pending,
     draftOwner,
     liveWrite,
-    sliderInput,
     forwardTimer,
     nextPreview = 0,
     forwarding = false;
   const previewInterval = 50;
+  // A release completes its own input even if a newer dial or power event
+  // has already removed that preview from the queue.
+  const sliderInputs = new WeakMap();
   const groupLabels = Object.fromEntries(
     Array.from({ length: 16 }, (_, i) => [i, i.toString(16).toUpperCase()]),
   );
@@ -445,6 +446,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           `在主控上调节 ${group} 组造型灯亮度，看看这里的数值有没有变化。`,
         );
   }
+  function resetOutput() {
+    pending = null;
+    stopFollowing();
+  }
   function stopFollowing() {
     if (binding) link.cancelPublication(binding);
     if (pending?.owner) pending = null;
@@ -461,7 +466,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         if (binding && link.direct) {
           directPanel(value);
         } else if (binding) {
-          sliderInput = null;
           const { on, dim, cct } = value;
           pending = draftOwner = {
             owner: binding,
@@ -551,7 +555,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         toast(panelIssue);
         render();
       } else if (sample) {
-        if (sample === sliderInput) sliderInput = null;
+        if (sliderInputs.get(sample.el) === sample)
+          sliderInputs.delete(sample.el);
         status(explain(error));
       }
     } finally {
@@ -893,7 +898,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (!link.direct || (!test && !emitter.known))
       return Promise.reject(Error("Disconnected"));
     if (!intents.length) return Promise.resolve();
-    if (!sample) sliderInput = null;
     if (ticket) draftOwner = ticket;
     else if (!test && !sample) applyDesired(intents);
     const live = !!(owner || sample);
@@ -1219,7 +1223,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   function changeLamp(group, forget = false) {
     link.cancelPublication();
-    stopFollowing();
+    resetOutput();
     shared?.share(false);
     // Invalidate older commands even when returning to the same lamp group.
     link.codec = {};
@@ -1803,8 +1807,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const displayed = displayedLight();
     // The automatic address may differ from the unedited studio defaults.
     if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value) {
-      pending = sliderInput = null;
-      stopFollowing();
+      resetOutput();
     }
     state.light = { ...displayed, [key]: value };
     preferGroupA = false;
@@ -2223,23 +2226,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (!["dim", "cct"].includes(key) || (!directAvailable() && !link.output))
       return;
     const value = Number(el.value);
-    // Browsers normally emit input followed by change for the same value.
-    // Promote the pending preview on release without duplicating a write.
-    if (
-      sliderInput?.el === el &&
-      sliderInput.value === value &&
-      sliderInput.codec === link.codec
-    ) {
-      if (final) {
-        sliderInput.final = true;
-        sliderInput = null;
-        if (link.direct) drain();
-        else forward();
-      }
-      return;
-    }
     const sample = { el, value, codec: link.codec, final };
-    sliderInput = final ? null : sample;
+    if (!final) sliderInputs.set(el, sample);
     if (link.direct) {
       const intent =
         key === "dim"
@@ -2247,7 +2235,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : { command: "temperature", value: value * 100 };
       transmit([intent], { sample }).catch((error) => {
         if (sample.codec !== link.codec) return;
-        if (sliderInput === sample) sliderInput = null;
+        if (sliderInputs.get(el) === sample) sliderInputs.delete(el);
         toast(explain(error));
       });
     } else {
@@ -2266,8 +2254,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ["mask", "gid", "mode"].includes(key) &&
       Number(el.value) !== displayedLight()[key]
     ) {
-      pending = sliderInput = null;
-      stopFollowing();
+      resetOutput();
     }
     if (el.type === "range") {
       $("out-" + el.id).textContent = displayValue(el.id, el.value);
@@ -2362,9 +2349,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         render();
       } else if (prefix === "l") {
         const value = read(el.id);
-        if (sliderInput?.el !== el || sliderInput.value !== value)
+        const preview = sliderInputs.get(el);
+        sliderInputs.delete(el);
+        // Some controls report a distinct endpoint only on change. A value
+        // already reflected from the dial must not turn into a manual send.
+        if (
+          preview &&
+          (preview.value === value || displayedLight()[key] === value)
+        ) {
+          preview.final = true;
+          if (link.direct) drain();
+          else forward();
+          reflectSliders(displayedLight());
+        } else {
           editLight(key, value);
-        if (el.type === "range") liveSlider(el, key, true);
+          if (el.type === "range") liveSlider(el, key, true);
+        }
       } else if (prefix === "st" || el.id === "fade" || el.id === "wait") {
         if (el.validity.valid) draft = stageStep();
       } else if (el.id === "profile" || el.id === "kind") {
@@ -2505,7 +2505,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return startConnection();
     if (id === "disconnect" || id === "again") {
       const retry = !["Direct", "Nearby"].includes(link.profile) && !link.ready;
-      stopFollowing();
+      resetOutput();
       shared?.share(false);
       await link.close();
       setup = retry;
@@ -2642,7 +2642,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     else if (op === "load") {
       presets.cancel();
       const s = state.scenes[k];
-      stopFollowing();
+      resetOutput();
       preferGroupA = false;
       scene = s.name;
       stepIndex = -1;
@@ -2687,7 +2687,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           )
         ) {
           preferGroupA = false;
-          stopFollowing();
+          resetOutput();
         }
         history = recent;
         if (stepIndex >= state.steps.length) {
