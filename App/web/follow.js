@@ -14,6 +14,8 @@ globalThis.Follow = class {
   stop() {
     this.jobs = this.jobs.filter((item) => item.manual);
     this.route = null;
+    this.receipt = null;
+    if (this.flight) this.flight.value = null;
     this.input.select();
   }
   disconnectInput() {
@@ -61,7 +63,7 @@ globalThis.Follow = class {
           ...route.output, on, dim, cct,
         });
         this.jobs = this.jobs.filter((item) => item.manual);
-        this.jobs.push({ bytes, expires, replies: route.replies, scope: route.scope });
+        this.jobs.push({ bytes, value, expires, replies: route.replies, scope: route.scope });
       }
     }
     return values.length > 0;
@@ -91,16 +93,25 @@ globalThis.Follow = class {
       }
       const stream = job.replies && !direct
         ? new Wire.ResponseStream(new Wire.SerialBridgeV1(job.scope)) : null;
-      this.flight = { manual: job.manual, direct, stream, cmd: bytes[1] };
+      this.flight = { manual: job.manual, direct, stream, cmd: bytes[1], value: job.value };
       return { bytes, expires: job.expires, seq: this.seq };
     }
   }
   // GATT completion and a bridge response may arrive in either order.
+  finish() {
+    this.receipt = this.flight.value;
+    this.flight = null;
+  }
+  takeReceipt() {
+    const value = this.receipt;
+    this.receipt = null;
+    return value;
+  }
   written() {
     if (!this.flight) return;
     const flight = this.flight;
     flight.written = true;
-    if (!flight.stream || flight.replied) this.flight = null;
+    if (!flight.stream || flight.replied) this.finish();
     return !!(flight.manual && flight.direct);
   }
   response(bytes) {
@@ -109,7 +120,8 @@ globalThis.Follow = class {
     for (const r of flight.stream.push(bytes)) {
       if (flight.cmd === 182 ? r.cmd === 185 && r.info : r.ack && r.cmd === flight.cmd) {
         flight.replied = true;
-        if (flight.written) this.flight = null;
+        if (flight.written) this.finish();
+        break;
       }
     }
     // A follow ACK must never settle a manual request waiting in the UI.

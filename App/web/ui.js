@@ -307,6 +307,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : "";
   }
   function onEvent(e) {
+    if (e.type === "followed") {
+      if (binding && link.bridge && draftOwner === lastPanel && lastPanel &&
+          Object.keys(lastPanel).every((key) => lastPanel[key] === e.value[key])) {
+        const { on, dim, cct } = e.value;
+        applyPanelReceipt({ ...binding.output, on, dim, cct });
+      }
+      return;
+    }
     if (e.type === "found") {
       if ($("nearby")) $("nearby").innerHTML = nearby();
       return;
@@ -456,6 +464,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           // The app process already owns delivery, even if this message sat
           // in a suspended page until the next foreground transition.
           if (link.direct) applyDesired(Luma.rust("panelChanges", { panel: value }));
+          else draftOwner = value;
         } else if (binding && link.direct) {
           directPanel(value);
         } else if (binding) {
@@ -481,6 +490,19 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (panelIssue) toast(panelIssue);
     }
     if (page === "devices") render();
+  }
+  function applyPanelReceipt(fields, current = true) {
+    target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
+    if (!current) return;
+    Object.assign(state.light, fields);
+    preferGroupA = false;
+    save();
+    status(
+      link.hasReplies
+        ? t("Panel command acknowledged.", "控制器已收到主控指令。")
+        : t("Sent without a reply.", "已请求发送，暂无回执。"),
+    );
+    if (page === "lights" || page === "devices") render();
   }
   async function forward() {
     if (forwarding || busy || !pending || !binding) return;
@@ -512,18 +534,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       panelWrite = link.hasReplies ? link.request(frame) : link.send(frame);
       await panelWrite;
       if (binding !== current) return;
-      target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
       // An ACK belongs to this write, never to a newer edit or dial event.
-      if (draftOwner !== value) return;
-      Object.assign(state.light, fields);
-      preferGroupA = false;
-      save();
-      status(
-        link.hasReplies
-          ? t("Panel command acknowledged.", "控制器已收到主控指令。")
-          : t("Sent without a reply.", "已请求发送，暂无回执。"),
-      );
-      if (page === "lights" || page === "devices") render();
+      applyPanelReceipt(fields, draftOwner === value);
     } catch (error) {
       if (binding === current) {
         stopFollowing();

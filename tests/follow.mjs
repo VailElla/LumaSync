@@ -88,6 +88,8 @@ test("bridge writes use the chosen scope and wait for both GATT and controller A
     assert.equal(f.response([177]), false);
     assert.equal(f.next(3), undefined);
     f.written();
+    assert.equal(f.takeReceipt().dim, 40);
+    assert.equal(f.takeReceipt(), null);
     assert.equal(f.next(4).bytes[1], 182);
     f.written();
     f.panel(dim, 5);

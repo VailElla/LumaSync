@@ -134,8 +134,23 @@ final class MobileSession {
   }
 
   var busy: Bool { engine.busy }
-  func written() -> Bool { engine.call("written")?.toBool() == true }
-  func response(_ data: Data) -> Bool { engine.call("response", Array(data))?.toBool() == true }
+  func written() -> Bool {
+    defer { reportReceipt() }
+    return engine.call("written")?.toBool() == true
+  }
+  func response(_ data: Data) -> Bool {
+    defer { reportReceipt() }
+    return engine.call("response", Array(data))?.toBool() == true
+  }
+  private func reportReceipt() {
+    guard let receipt = engine.call("takeReceipt"), receipt.isObject,
+          let value = receipt.toDictionary() else { return }
+    let generation = output.generation
+    // Even a write without response must reach the page after its input.
+    DispatchQueue.main.async { [weak self] in
+      self?.controller?.emit(["type": "followed", "connection": generation, "value": value])
+    }
+  }
 }
 
 #endif
