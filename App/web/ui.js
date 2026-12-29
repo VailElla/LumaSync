@@ -334,12 +334,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       inspection = { name: e.name, matched: e.services?.length > 0 };
       setup = false;
     }
-    if (e.type === "closed" || e.type === "error") {
+    if (e.type === "closed" || e.type === "error" || e.type === "reconnecting") {
       resetOutput();
       shared?.share(false);
       target = null;
       receipt = "";
-      issue = explain(e.text || "Disconnected");
+      issue = link.reconnecting
+        ? t("Reconnecting to the light…", "正在重新连接灯具…")
+        : explain(e.text || "Disconnected");
       if (page !== "devices") toast(issue);
     }
     if (e.type === "ready") {
@@ -490,11 +492,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (
       event.type === "closed" ||
       event.type === "error" ||
+      event.type === "reconnecting" ||
       event.type === "ready"
     ) {
       input.reset();
       stopFollowing();
-      panelIssue = panel.ready ? "" : explain(event.text || "Disconnected");
+      panelIssue = panel.ready || panel.reconnecting ? "" : explain(event.text || "Disconnected");
       if (panelIssue) toast(panelIssue);
     }
     if (page === "devices") render();
@@ -526,7 +529,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     try {
       const frame = codec.light(fields);
       nextPreview = performance.now() + previewInterval;
-      liveWrite = link.hasReplies ? link.request(frame) : link.send(frame);
+      liveWrite = link.hasReplies
+        ? link.request(frame, undefined, undefined, owner)
+        : link.send(frame, owner);
       await liveWrite;
       if (link.codec !== codec || (owner && binding !== owner)) return;
       target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
@@ -617,7 +622,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   panel.ready
                     ? esc(selected)
                     : panel.connecting
-                      ? t("Connecting…", "正在连接…")
+                      ? panel.reconnecting
+                        ? t("Reconnecting…", "正在重新连接…")
+                        : t("Connecting…", "正在连接…")
                       : panel.scanning
                         ? t("Searching…", "正在查找…")
                         : t("Search finished", "查找结束"),
@@ -694,7 +701,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       else if (panel.ready && canFollow()) {
         const { mask, gid, mode } = displayedLight();
         input.discardPartial();
-        binding = { codec: link.codec, output: { mask, gid, mode } };
+        binding = {
+          codec: link.codec,
+          panelGeneration: panel.generation,
+          output: { mask, gid, mode },
+        };
         panelIssue = "";
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
       }
@@ -1582,7 +1593,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         row(
           title(
             link.connecting
-              ? t("Connecting…", "正在连接…")
+              ? link.reconnecting
+                ? t("Reconnecting…", "正在重新连接…")
+                : t("Connecting…", "正在连接…")
               : link.scanning
                 ? t("Searching nearby…", "正在查找附近设备…")
                 : t("Search finished", "查找结束"),
@@ -2407,9 +2420,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   });
   async function send(frame, confirmText) {
     const current = link.codec,
+      generation = link.generation,
       session = link.profile;
     const perform = async () => {
-      if (!link.ready || current !== link.codec || link.profile !== session)
+      if (!link.ready || current !== link.codec || link.profile !== session ||
+          generation !== link.generation)
         throw Error("Connection changed");
       if (busy) throw Error("Device busy");
       busy = true;

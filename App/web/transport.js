@@ -154,6 +154,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     idle() {
       ++this.connection;
+      this.generation = undefined;
       this.listeners?.abort();
       this.listeners = null;
       clearTimeout(this.timer);
@@ -166,7 +167,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.codec = this.stream = this.status = null;
       this.profile = this.name = "";
       this.devices = [];
-      this.scanning = this.connecting = false;
+      this.scanning = this.connecting = this.reconnecting = false;
     }
     get viaRelay() {
       return this.profile === "Direct" && this.kind === "ble";
@@ -206,10 +207,29 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (this.kind === "idle") return;
       // A WebView may deliver an already posted event after a reconnect.
       if (e.connection != null && e.connection !== this.connection) return;
+      if (e.type === "reconnecting") {
+        // The native service owns retry timing. Retain only the selection.
+        clearTimeout(this.timer);
+        this.ready = false;
+        this.generation = undefined;
+        this.connecting = this.reconnecting = true;
+        this.pending?.fail(Error("Disconnected"));
+        this.nativeWrite?.fail(Error("Disconnected"));
+        this.keys.clear();
+        this.status = null;
+        if (this.profile === "Bridge") this.setCodec(this.codec.scope);
+        this.onEvent(e);
+        return;
+      }
       if (e.type === "error" || e.type === "closed" || e.type === "inspected") {
         const name = this.name;
         this.close();
         this.onEvent({ ...e, name });
+        return;
+      }
+      if (e.type === "discarded") {
+        this.pending?.fail(Error("Connection changed"));
+        this.nativeWrite?.fail(Error("Connection changed"));
         return;
       }
       if (e.type === "written") {
@@ -229,9 +249,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.setCodec("include");
         }
         clearTimeout(this.timer);
+        this.generation = e.generation;
         this.ready = true;
         this.writeEvents = !!e.writeEvents;
-        this.scanning = this.connecting = false;
+        this.scanning = this.connecting = this.reconnecting = false;
       }
       if (e.type === "scanEnd") this.scanning = false;
       if (e.type === "found") {
@@ -262,7 +283,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     // The controller can acknowledge a command without confirming actual light output.
     // Keep just one unlabelled ACK in flight across the UI and the desktop CLI.
-    request(frame, timeout = 3000, written) {
+    request(frame, timeout = 3000, written, source) {
       if (!this.bridge || this.pending)
         return Promise.reject(Error("Device unavailable or busy"));
       // An unsolicited or partially buffered B9 cannot complete a fresh query.
@@ -303,7 +324,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           () => request.fail(Error("No controller reply")),
           timeout,
         );
-        this.send(frame).then(() => {
+        this.send(frame, source).then(() => {
           if (this.pending !== request) return;
           sent = true;
           written?.();
@@ -367,6 +388,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             this.post({
               op: this.viaRelay ? "write" : "advertise",
               hex: hex(packet),
+              ...(window.AndroidBridge && { panelGeneration: source?.panelGeneration }),
               expiresAt: guard.expiresAt,
             });
           } catch (error) {
@@ -576,7 +598,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.connectingNow();
       this.post({ op: "select", id });
     }
-    async send(frame) {
+    async send(frame, source) {
       if (this.profile === "Panel" || !this.ready || this.busy)
         throw Error("Device unavailable or busy");
       if (this.profile === "Bridge") {
@@ -591,6 +613,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         const message = {
           op: this.profile === "E" ? "advertise" : "write",
           hex: hex(frame),
+          ...(window.AndroidBridge && {
+            generation: this.generation,
+            panelGeneration: source?.panelGeneration,
+          }),
         };
         if (!this.bridge || !this.writeEvents) return this.post(message);
         if (this.nativeWrite) throw Error("GATT busy");

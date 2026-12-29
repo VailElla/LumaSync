@@ -32,7 +32,7 @@ async function studio(t) {
     window.writes = [];
     window.AndroidBridge = {
       postMessage(text) {
-        const { op, channel, hex } = JSON.parse(text);
+        const { op, channel, hex, generation, panelGeneration } = JSON.parse(text);
         const emit = (data) =>
           queueMicrotask(() => lumaEvent({ ...data, channel }));
         if (op === "scan")
@@ -42,8 +42,8 @@ async function studio(t) {
             name: channel === "light" ? "Desk" : "Panel",
           });
         if (op === "select")
-          emit({ type: "ready", detected: channel === "light" });
-        if (op === "write") writes.push({ channel, hex });
+          emit({ type: "ready", detected: channel === "light", generation: channel === "light" ? 5 : 3 });
+        if (op === "write") writes.push({ channel, hex, generation, panelGeneration });
       },
     };
   });
@@ -439,6 +439,37 @@ test("phone, tablet and split-view layouts keep controls reachable in both orien
     await page.close();
   }
   assert.deepEqual(failures, []);
+});
+
+test("Android output recovery clears the pending ACK and requires a fresh status", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.emit("panel", first);
+  await ui.emit("panel", second);
+  assert.deepEqual(
+    await ui.page.evaluate(() => writes.map((w) => [w.generation, w.panelGeneration ?? null])),
+    [[5, null], [5, 3]],
+  );
+  await ui.emit("light", "F0");
+  await ui.page.evaluate(() => lumaEvent({ channel: "light", type: "reconnecting" }));
+  await ui.click("back");
+  assert.match(await ui.page.locator("#panel").innerText(), /正在重新连接/);
+  await ui.page.evaluate(() =>
+    lumaEvent({ channel: "light", type: "ready", detected: true, generation: 6 }),
+  );
+  await ui.emit("light", "B1");
+  await ui.emit("panel", off);
+  assert.equal((await ui.writes()).length, 2);
+  assert.equal(await ui.control("adjust").count(), 0);
+  await ui.click("query");
+  await ui.status();
+  await ui.control("adjust").waitFor();
+  await ui.click("handheld");
+  assert.match(await ui.control("follow").innerText(), /开始联动/);
+  assert.equal((await ui.writes()).length, 3);
+  assert.equal(await ui.page.evaluate(() => writes.at(-1).generation), 6);
 });
 
 test("874×402 landscape keeps navigation inside the safe area after rotation", async (t) => {
