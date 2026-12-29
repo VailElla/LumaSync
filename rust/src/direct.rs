@@ -104,6 +104,7 @@ fn distinct(words: &[u16; 9]) -> bool {
 pub fn decode_mobile(words: [u16; 9]) -> Result<Vec<u8>> {
     let reference = words[2];
     if words[..2] != [0x004e, 0x807f]
+        || !(0x2000..0x3000).contains(&reference)
         || reference & 255 > 251
         || words[3] >> 8 != 5
         || !distinct(&words)

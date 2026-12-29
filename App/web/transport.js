@@ -191,7 +191,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       const { reader, port, device } = this;
       this.cancelPublication();
       this.keys.clear();
-      if (publisher && this.kind === "local") radio("close").catch(() => {});
+      if (publisher && this.kind === "local")
+        radio("close", null, { connection: this.connection }).catch(() => {});
       else if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
       this.idle();
@@ -335,6 +336,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           try {
             const words = Luma.rust("mobileAdvertisement", { data: packet });
             radio("publish", null, {
+              connection: this.connection,
               words,
               pair: packet[14] === 16,
               expiresAt: guard.expiresAt,
@@ -390,7 +392,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.ready = false;
       try {
         if (publisher && kind === "local") {
-          await radio("open");
+          await radio("open", null, { connection });
           if (current()) this.event({ type: "ready" });
         } else if (this.native) {
           this.post({

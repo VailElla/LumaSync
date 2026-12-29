@@ -13,6 +13,17 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
   private var manager: CBPeripheralManager?
   private weak var host: WKWebView?
   private weak var owner: WKWebView?
+  // A powered manager can outlive a single request and serve several windows.
+  private let clients = NSMapTable<WKWebView, NSNumber>.weakToStrongObjects()
+  private let observers = NSHashTable<WKWebView>.weakObjects()
+  private var relayActive = false {
+    didSet {
+      guard oldValue != relayActive else { return }
+      for view in observers.allObjects {
+        view.evaluateJavaScript("window.lumaRelayChanged?.(\(relayActive))")
+      }
+    }
+  }
   private var completion: Reply?
   private var remote = false
   private var generation = 0
@@ -48,11 +59,19 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
     completion = nil
     owner = nil
     remote = false
-    reply?(error == nil ? ["relay": host != nil] : nil, error)
+    reply?(error == nil ? ["relay": relayActive] : nil, error)
   }
 
   private func reset(_ reason: String) {
     host = nil
+    relayActive = false
+    // Do not close a newer connection if WebKit delivers this event late.
+    for case let view as WKWebView in clients.keyEnumerator() {
+      if let connection = clients.object(forKey: view) {
+        view.evaluateJavaScript("window.lumaEvent?.({type:'closed',connection:\(connection.intValue)})")
+      }
+    }
+    clients.removeAllObjects()
     phase = .idle
     finish(reason)
     manager?.delegate = nil
@@ -64,15 +83,23 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
   }
 
   func detach(_ view: WKWebView) {
+    clients.removeObject(forKey: view)
+    observers.remove(view)
     if host === view || owner === view { reset("Advertising closed") }
   }
 
   func handle(_ body: [String: Any], from view: WKWebView, reply: @escaping Reply) {
     let op = body["op"] as? String
     switch op {
-    case "status": return reply(["relay": host != nil], nil)
+    case "status":
+      observers.add(view)
+      return reply(["relay": relayActive], nil)
     case "close":
-      if owner === view && !remote && (phase == .starting || phase == .sending || phase == .powering) {
+      guard let connection = body["connection"] as? NSNumber,
+            clients.object(forKey: view) == connection else { return reply([:], nil) }
+      clients.removeObject(forKey: view)
+      if owner === view && !remote && (phase == .starting || phase == .sending ||
+                                       (phase == .powering && host == nil)) {
         reset("Advertising closed")
       }
       return reply([:], nil)
@@ -83,12 +110,14 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
           manager?.stopAdvertising()
           manager?.removeAllServices()
           host = nil
+          relayActive = false
           phase = .idle
         } else { reset("Relay stopped") }
       }
       return reply(["relay": false], nil)
     case "start":
-      if host != nil { return reply(["relay": true], nil) }
+      observers.add(view)
+      if relayActive { return reply(["relay": true], nil) }
     #endif
     case "open", "publish": break
     default: return reply(nil, "Unsupported advertising operation")
@@ -100,7 +129,9 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
     #endif
     guard phase == .idle || phase == .listening else { return reply(nil, "Advertising busy") }
     if op == "publish" {
-      guard let words = body["words"] as? [UInt16],
+      guard let connection = body["connection"] as? NSNumber,
+            clients.object(forKey: view) == connection,
+            let words = body["words"] as? [UInt16],
             let expires = body["expiresAt"] as? Double, expires > now,
             let pair = body["pair"] as? Bool, manager?.state == .poweredOn else {
         return reply(nil, "Advertising unavailable or delivery expired")
@@ -108,6 +139,12 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
       begin(view, reply)
       advertise(words, pair: pair, expires: expires)
       return
+    }
+    if op == "open" {
+      guard let connection = body["connection"] as? NSNumber else {
+        return reply(nil, "Missing advertising connection")
+      }
+      clients.setObject(connection, forKey: view)
     }
     begin(view, reply)
     if op == "start" { host = view }
@@ -156,6 +193,7 @@ final class LampPublisher: NSObject, CBPeripheralManagerDelegate {
     guard error == nil, peripheral.isAdvertising else { return reset("Advertising failed") }
     if phase == .discovering {
       phase = .listening
+      relayActive = true
       finish()
       return
     }

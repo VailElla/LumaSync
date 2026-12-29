@@ -203,6 +203,30 @@ for (const apple of ["ios", "mac"]) {
   );
 }
 
+test("Mac radio loss clears relay status and cannot close a new session", async (t) => {
+  const { page, open, click, control } = await client(t, false, "en-US", "mac");
+  await open();
+  await click("settings");
+  await click("direct-relay");
+  await page.getByText("Stop relay", { exact: true }).waitFor();
+  const connection = await page.evaluate(() => {
+    const { connection } = requests.find((r) => r.op === "open");
+    lumaRelayChanged(false);
+    lumaEvent({ type: "closed", connection });
+    return connection;
+  });
+  assert.ok(Number.isInteger(connection));
+  await page.getByText("Start relay", { exact: true }).waitFor();
+  await click("devices");
+  await open();
+  await page.evaluate((connection) => lumaEvent({ type: "closed", connection }), connection);
+  await click("direct-pair");
+  await control("direct-test").waitFor();
+  const published = await page.evaluate(() => requests.at(-1));
+  assert.equal(published.op, "publish");
+  assert.notEqual(published.connection, connection);
+});
+
 test("Apple publication failure cannot enable verification or retry through another radio", async (t) => {
   const { page, open, click, control } = await client(t, false, "en-US", "ios");
   await open();

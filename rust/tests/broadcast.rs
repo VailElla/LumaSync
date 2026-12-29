@@ -133,6 +133,17 @@ fn uuid_transport_rejects_ambiguous_or_unsupported_input() {
     let mut packet = LAMP.packet(0, Dim(4)).unwrap();
     let list = mobile(&packet).unwrap();
     assert_ne!(list[2], 0x2000); // 4 XOR 0x2004 would duplicate the reference
+
+    // Changing the high bits of both reference and payload preserves the
+    // decoded command, but moves it outside the experimental profile.
+    for mask in [0x1000, 0x3000] {
+        let mut invalid = list;
+        invalid[2] ^= mask;
+        for word in &mut invalid[4..] {
+            *word ^= mask;
+        }
+        assert!(decode_mobile(invalid).is_err());
+    }
     for (index, value) in [(0, 0), (1, 0), (2, 0x20fc), (3, 0), (5, list[4]), (6, 0xff)] {
         let mut invalid = list;
         invalid[index] = value;

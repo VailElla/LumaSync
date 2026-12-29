@@ -36,7 +36,9 @@ struct CBATTRequest {
   var offset = 0
 }
 
-final class WKWebView {
+final class WKWebView: NSObject {
+  var events: [String] = []
+  func evaluateJavaScript(_ script: String) { events.append(script) }
   var decode: ((Result<Any, Error>) -> Void)?
   func callAsyncJavaScript(_ code: String, arguments: [String: Any], in frame: Any?, in world: World,
                            completionHandler: @escaping (Result<Any, Error>) -> Void) {
@@ -53,11 +55,16 @@ enum Simulation {
     let view = WKWebView()
     var results: [String] = []
     func send(_ op: String, _ args: [String: Any] = [:]) {
-      publisher.handle(args.merging(["op": op]) { _, rhs in rhs }, from: view) { _, error in
+      let body = ["op": op, "connection": 7] as [String: Any]
+      publisher.handle(body.merging(args) { _, rhs in rhs }, from: view) { _, error in
         results.append(error ?? op)
       }
     }
     send("start")
+    let observer = WKWebView()
+    publisher.handle(["op": "status"], from: observer) { value, _ in
+      precondition((value as? [String: Bool])?["relay"] == false)
+    }
     let radio = CBPeripheralManager.current!
     radio.state = .poweredOn
     publisher.peripheralManagerDidUpdateState(radio)
@@ -68,6 +75,7 @@ enum Simulation {
     precondition(results.isEmpty && radio.ads == [[service.uuid]])
     radio.started()
     precondition(results == ["start"])
+    precondition(observer.events == ["window.lumaRelayChanged?.(true)"])
 
     func request(_ data: [UInt8], offset: Int = 0) {
       let request = CBATTRequest(characteristic: write, value: Data(data), offset: offset)
@@ -99,12 +107,17 @@ enum Simulation {
     view.decode?(.success(words))
     precondition(!radio.isAdvertising && radio.service == nil && radio.ads.count == 3)
     precondition(radio.responses.last == .unlikelyError && results.last == "stop")
+    precondition(observer.events.last == "window.lumaRelayChanged?.(false)")
 
     send("open")
     let local = CBPeripheralManager.current!
     local.state = .poweredOn
     publisher.peripheralManagerDidUpdateState(local)
     precondition(results.last == "open")
+    send("close", ["connection": 6])
+    send("publish", ["connection": 6, "words": words, "pair": false,
+                     "expiresAt": Date().timeIntervalSince1970*1000 + 5000])
+    precondition(local.ads.isEmpty && results.last!.contains("unavailable"))
     send("publish", ["words": words, "pair": false, "expiresAt": 0.0])
     precondition(local.ads.isEmpty && results.last!.contains("expired"))
     send("publish", ["words": words, "pair": false, "expiresAt": Date().timeIntervalSince1970*1000 + 5000])
@@ -112,6 +125,22 @@ enum Simulation {
     publisher.detach(view)
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     precondition(!local.isAdvertising && results.last == "Advertising closed" && local.ads.count == 1)
+    send("open")
+    let reopened = CBPeripheralManager.current!
+    reopened.state = .poweredOn
+    publisher.peripheralManagerDidUpdateState(reopened)
+    send("start")
+    publisher.peripheralManager(reopened, didAdd: reopened.service!, error: nil)
+    reopened.started()
+    reopened.state = .poweredOff
+    publisher.peripheralManagerDidUpdateState(reopened)
+    precondition(view.events.suffix(2) == ["window.lumaRelayChanged?.(false)",
+      "window.lumaEvent?.({type:'closed',connection:7})"])
+    send("open", ["connection": 8])
+    let fresh = CBPeripheralManager.current!
+    fresh.state = .poweredOn
+    publisher.peripheralManagerDidUpdateState(fresh)
+    precondition(fresh !== reopened && results.last == "open")
     print("Apple direct and encrypted relay simulation passed")
   }
 }

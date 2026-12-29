@@ -126,7 +126,7 @@ The pairing command addresses `FF FF FF FE` and carries the selected three-byte 
 
 Use the ordinary 0–100% range. Zero brightness and power-off are distinct commands. For white light, clamp to 2700–6500 K, subtract 2700 and divide by 38, discarding the remainder. For example, 3200 K gives step 13 and 5600 K gives step 76. The incoming panel value uses hundreds of kelvin, not steps. Keep the panel's source group separate from the lamp group. Translate only changed fields. An off event must not replay brightness or implicitly turn the lamp back on.
 
-The lamp receives advertisements without a GATT connection. Starting an advertisement does not confirm pairing or light output. Require user confirmation of a visible response before saving a tested association. Never infer a lamp from a phone's service-UUID list. Use only explicit user actions to initiate the experimental mobile output below.
+The lamp receives advertisements without a GATT connection. Starting an advertisement does not confirm pairing or light output. Require user confirmation of a visible response before saving a tested association. Never infer a lamp from a phone's service-UUID list. Require explicit user action to initiate [experimental mobile output](#experimental-mobile-transmitter-contract).
 
 
 ---

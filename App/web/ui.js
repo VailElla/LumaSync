@@ -2115,18 +2115,23 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ? Number(el.value)
       : el.value.trim();
   }
+  function updateRelay({ relay }) {
+    relayEnabled = relay;
+    const button = document.querySelector('[data-action="direct-relay"]');
+    if (button) {
+      button.textContent = relay
+        ? t("Stop relay", "关闭蓝牙中继")
+        : t("Start relay", "开启蓝牙中继");
+      button.classList.toggle("primary", !relay);
+    }
+  }
+  if (Lighting.apple && Lighting.canHost)
+    window.lumaRelayChanged = (relay) => updateRelay({ relay });
   function navigate(id) {
     page = id;
     if (id === "settings" && Lighting.canHost) {
       Lighting.radio("status")
-        .then(({ relay }) => {
-          relayEnabled = relay;
-          const button = document.querySelector('[data-action="direct-relay"]');
-          if (button)
-            button.textContent = relay
-              ? t("Stop relay", "关闭蓝牙中继")
-              : t("Start relay", "开启蓝牙中继");
-        })
+        .then(updateRelay)
         .catch(() => {});
     }
     presets.cancel();
