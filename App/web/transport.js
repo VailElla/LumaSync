@@ -155,7 +155,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.codec = this.stream = this.status = null;
       this.profile = this.name = "";
       this.devices = [];
-      this.scanning = this.connecting = false;
+      this.scanning = this.connecting = this.reconnecting = false;
     }
     get direct() {
       return this.ready && this.profile === "Direct";
@@ -190,6 +190,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if (this.kind === "idle") return;
       // A WebView may deliver an already posted event after a reconnect.
       if (e.connection != null && e.connection !== this.connection) return;
+      if (e.type === "reconnecting") {
+        // The native service owns retry timing. Retain only the selection.
+        clearTimeout(this.timer);
+        this.ready = false;
+        this.connecting = this.reconnecting = true;
+        this.pending?.fail(Error("Disconnected"));
+        this.keys.clear();
+        this.status = null;
+        if (this.profile === "Bridge") this.setCodec(this.codec.scope);
+        this.onEvent(e);
+        return;
+      }
       if (e.type === "error" || e.type === "closed" || e.type === "inspected") {
         const name = this.name;
         this.close();
@@ -210,7 +222,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }
         clearTimeout(this.timer);
         this.ready = true;
-        this.scanning = this.connecting = false;
+        this.scanning = this.connecting = this.reconnecting = false;
       }
       if (e.type === "scanEnd") this.scanning = false;
       if (e.type === "found") {

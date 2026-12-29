@@ -99,6 +99,14 @@ Install the MSVC Rust toolchain and the Visual C++ build tools with a Windows SD
 
 ### Android
 
+The activity binds to a private service and displays its offline WebView. Selecting a peripheral or opening an advertiser promotes the service to [connectedDevice](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device). The service keeps both radios and the same WebAssembly runtime when the UI detaches. Bluetooth callbacks drive input and output. Short, timed CPU wake locks cover processing and retries. No lock is held for an idle session.
+
+Tap the notification to return to the current session. **Stop** disconnects both channels, cancels pending retries and removes the notification. Closing just one channel leaves the other running. On Android 13 and newer, [denying notifications](https://developer.android.com/develop/ui/views/notifications/notification-permission) hides these controls from the drawer. Bluetooth can still run and the app retains its disconnect controls.
+
+If an established GATT link drops, retry the selected device after 1, 2, 4, 8 and 16 seconds, with a 12-second deadline per attempt including discovery and subscription. A successful connection resets the retry budget. Follow the [panel disconnect rules](../specs/PANEL-LINK.md#android-session-lifetime) before sending again. Process termination ends the session.
+
+After building, run `bash tests/android.sh` for the APK manifest checks and host-side permission and retry simulations. The browser suite uses mock native messages to exercise hidden-page input, advertising, output recovery and cancellation. These tests do not access physical devices or measure OS power management.
+
 Use JDK 21, the Android SDK platform 35 and build tools 35.0.0, Bash and zip. Set `ANDROID_HOME` and run `bash scripts/android.sh`. The default output is `.build/android/unsigned.apk`. For release packaging, set `LUMA_KEYSTORE` to your private signing keystore with alias `lumasync` and `LUMA_PASS_FILE` to a private password file outside the repository. The script signs and verifies `LumaSync-Android.apk`. Keep the signing key for future updates. The minimum OS is Android 8 with a current system WebView supporting WebAssembly. No Internet permission is requested.
 
 ### Apple

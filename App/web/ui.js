@@ -334,12 +334,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       inspection = { name: e.name, matched: e.services?.length > 0 };
       setup = false;
     }
-    if (e.type === "closed" || e.type === "error") {
+    if (e.type === "closed" || e.type === "error" || e.type === "reconnecting") {
       stopFollowing();
       shared?.share(false);
       target = null;
       receipt = "";
-      issue = explain(e.text || "Disconnected");
+      issue = link.reconnecting
+        ? t("Reconnecting to the light…", "正在重新连接灯具…")
+        : explain(e.text || "Disconnected");
       if (page !== "devices") toast(issue);
     }
     if (e.type === "ready") {
@@ -468,11 +470,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     if (
       event.type === "closed" ||
       event.type === "error" ||
+      event.type === "reconnecting" ||
       event.type === "ready"
     ) {
       input.reset();
       stopFollowing();
-      panelIssue = panel.ready ? "" : explain(event.text || "Disconnected");
+      panelIssue = panel.ready || panel.reconnecting ? "" : explain(event.text || "Disconnected");
       if (panelIssue) toast(panelIssue);
     }
     if (page === "devices") render();
@@ -584,7 +587,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   panel.ready
                     ? esc(selected)
                     : panel.connecting
-                      ? t("Connecting…", "正在连接…")
+                      ? panel.reconnecting
+                        ? t("Reconnecting…", "正在重新连接…")
+                        : t("Connecting…", "正在连接…")
                       : panel.scanning
                         ? t("Searching…", "正在查找…")
                         : t("Search finished", "查找结束"),
@@ -1474,7 +1479,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         row(
           title(
             link.connecting
-              ? t("Connecting…", "正在连接…")
+              ? link.reconnecting
+                ? t("Reconnecting…", "正在重新连接…")
+                : t("Connecting…", "正在连接…")
               : link.scanning
                 ? t("Searching nearby…", "正在查找附近设备…")
                 : t("Search finished", "查找结束"),
