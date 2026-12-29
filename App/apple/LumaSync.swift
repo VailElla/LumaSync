@@ -82,6 +82,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     panel.counterpart = radio
     let configuration = WKWebViewConfiguration()
     configuration.userContentController.add(self, name: "lighting")
+    configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "broadcast")
     #if os(macOS)
     configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "desktop")
     #else
@@ -108,6 +109,8 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     return web
   }
   func close(_ web: WKWebView) {
+    LampPublisher.shared.detach(web)
+    web.configuration.userContentController.removeScriptMessageHandler(forName: "broadcast", contentWorld: .page)
     view = nil
     radio.close()
     panel.close()
@@ -122,6 +125,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    LampPublisher.shared.detach(webView)
     radio.close()
     panel.close()
   }
@@ -135,6 +139,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     if action.targetFrame?.isMainFrame == true, action.request.url == home {
+      LampPublisher.shared.detach(webView)
       radio.close()
       panel.close()
       decisionHandler(.allow)
@@ -187,7 +192,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     }
     #endif
     let script = """
-      (() => {
+      (async () => {
         const click = id => document.querySelector('[data-action="'+id+'"]').click();
         const main = document.querySelector("main");
         const nav = document.querySelector("nav");
@@ -232,6 +237,13 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
           disconnected: !document.querySelector('[data-action=light]'),
           nativeRadio: !!window.webkit.messageHandlers.lighting && !window.webkit.messageHandlers.desktop
         };
+        const {relay} = await window.webkit.messageHandlers.broadcast.postMessage({op:"status"});
+        const words = Luma.rust("mobileAdvertisement", {data: Luma.rust("advertisement", {
+          output:{id:[18,52,86],group:1}, seq:7, intent:{command:"dim",value:5}
+        })});
+        result.broadcast = !relay && !!document.querySelector('[data-action="direct-computer"]') &&
+          !!document.querySelector('[data-action="direct"]') &&
+          words.join() === [78,0x807f,0x2000,0x0507,0x1412,0x2157,0x2041,0x2002,0x2001].join();
         click('setup'); check("controller");
         document.getElementById("manual").open = true; check("custom");
         click('back'); click('handheld'); check("panel");
@@ -255,7 +267,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         click('devices');
         if ('\(finalPage)' !== 'devices') click('\(finalPage)');
         document.getElementById("toast").hidden=true;
-        result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.panel &&
+        result.ok = Object.values(audit).every(errors => !errors.length) && result.discovery && result.disconnected && result.nativeRadio && result.broadcast && result.panel &&
           result.noOutput && result.steps === 1 && result.confirm && result.draft === '37' && result.legal > 0;
         return JSON.stringify(result);
       })()
@@ -278,12 +290,18 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 #if os(macOS)
 // Serialize requests across windows so CLI state mutations keep their submission order.
 private let desktopQueue = DispatchQueue(label: "LumaSync.desktop", qos: .userInitiated)
+#endif
 
 extension Controller: WKScriptMessageHandlerWithReply {
   func userContentController(_ userContentController: WKUserContentController,
                              didReceive message: WKScriptMessage,
                              replyHandler: @escaping (Any?, String?) -> Void) {
-    guard message.name == "desktop", trusted(message),
+    guard trusted(message), let view else { return replyHandler(nil, "Invalid origin") }
+    if message.name == "broadcast", let body = message.body as? [String: Any] {
+      return LampPublisher.shared.handle(body, from: view, reply: replyHandler)
+    }
+    #if os(macOS)
+    guard message.name == "desktop",
           let request = message.body as? String, request.utf8.count <= 1_048_576 else {
       return replyHandler(nil, "Invalid desktop request")
     }
@@ -295,9 +313,13 @@ extension Controller: WKScriptMessageHandlerWithReply {
         DispatchQueue.main.async { replyHandler(nil, "Invalid JSON or unavailable LumaSync helper") }
       }
     }
+    #else
+    replyHandler(nil, "Invalid broadcast request")
+    #endif
   }
 }
 
+#if os(macOS)
 private func desktopResponse(_ request: Data) throws -> String {
   _ = try JSONSerialization.jsonObject(with: request, options: .fragmentsAllowed)
   let process = Process()

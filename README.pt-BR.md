@@ -18,7 +18,7 @@ Controle de luz contínua para **Windows · Android · iOS · macOS**
 
 ## Primeira conexão
 
-Se a luz é pareada com um controle remoto ao ligar, escolha **Pair at power-on** no Windows ou Android. Ligue apenas a luz desejada, toque logo em **Pair** e teste o brilho em 5%. Salve a luz quando perceber a mudança. No macOS ou iOS, primeiro abra o LumaSync em um computador Windows próximo e selecione **Settings → Start relay**. No dispositivo Apple, escolha **Pair via computer**. Mantenha o aplicativo do Windows aberto.
+Escolha **Pair at power-on**. Ligue apenas a luz desejada, toque em **Pair** e teste o brilho de 5%. Salve somente após notar uma mudança. O controle direto no iOS e macOS é experimental e exige o aplicativo em primeiro plano. Para usar um retransmissor opcional, selecione **Settings → Start relay** em um Mac ou PC Windows próximo e **Pair via computer** no dispositivo Apple. Mantenha a janela do computador aberta.
 
 Abra o grupo salvo para ajustar a iluminação. Para usar o seletor, instale o firmware para LumaSync no controle com o LumaFlash e ative o Bluetooth do controle. Toque em **Link a handheld controller**, conecte o controle e selecione o grupo. Ajuste o brilho da luz de modelagem no controle. Quando o valor na tela mudar, toque em **Start following** e confira a iluminação.
 

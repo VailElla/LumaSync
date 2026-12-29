@@ -16,7 +16,7 @@ const temp = "F0BE080102010A01282B048B";
 const off = "F0BE080102030A000541016C";
 const multiple = "F0BE080102010A01052E0712";
 
-async function client(t, relay = false, locale = "zh-CN") {
+async function client(t, relay = false, locale = "zh-CN", apple = "") {
   const page = await browser.newPage({
     locale,
     isMobile: true,
@@ -29,37 +29,80 @@ async function client(t, relay = false, locale = "zh-CN") {
     assert.deepEqual(errors, []);
   });
   page.setDefaultTimeout(4500);
-  await page.addInitScript((relay) => {
-    window.sent = [];
-    window.requests = [];
-    window.hold = false;
-    window.respond = () => lumaEvent({ type: "published", channel: "light" });
-    const mock = (body) => {
-      const { channel, op, profile, hex } = body;
-      window.requests.push(body);
-      const emit = (data) =>
-        queueMicrotask(() => lumaEvent({ channel, ...data }));
-      if (op === "scan") {
-        if (profile === "Direct" && !relay) emit({ type: "ready" });
-        else
-          emit({
-            type: "found",
-            name: channel === "panel" ? "Dial" : "Computer",
-            id: 0,
-          });
-      }
-      if (op === "select") emit({ type: "ready" });
-      if (op === "write" || op === "advertise") {
-        if (channel !== "light" || op !== (relay ? "write" : "advertise"))
-          throw Error("Output crossed to handheld or wrong transport");
-        window.sent.push(Wire.parse(hex));
-        if (!window.hold) emit({ type: "published" });
-      }
-    };
-    if (relay)
-      window.webkit = { messageHandlers: { lighting: { postMessage: mock } } };
-    else window.AndroidBridge = { postMessage: (s) => mock(JSON.parse(s)) };
-  }, relay);
+  await page.addInitScript(
+    ({ relay, apple }) => {
+      window.sent = [];
+      window.requests = [];
+      window.hold = false;
+      window.respond = () => lumaEvent({ type: "published", channel: "light" });
+      const mock = (body) => {
+        const { channel, op, profile, hex } = body;
+        window.requests.push(body);
+        const emit = (data) =>
+          queueMicrotask(() => lumaEvent({ channel, ...data }));
+        if (op === "scan") {
+          if (profile === "Direct" && !relay) emit({ type: "ready" });
+          else
+            emit({
+              type: "found",
+              name: channel === "panel" ? "Dial" : "Computer",
+              id: 0,
+            });
+        }
+        if (op === "select") emit({ type: "ready" });
+        if (op === "write" || op === "advertise") {
+          if (channel !== "light" || op !== (relay ? "write" : "advertise"))
+            throw Error("Output crossed to handheld or wrong transport");
+          window.sent.push(Wire.parse(hex));
+          if (!window.hold) emit({ type: "published" });
+        }
+      };
+      if (relay || apple) {
+        let enabled = false;
+        let seq = 7;
+        const handlers = {
+          lighting: { postMessage: mock },
+          broadcast: {
+            async postMessage(msg) {
+              window.requests.push(msg);
+              if (msg.op === "start") enabled = true;
+              if (msg.op === "stop") enabled = false;
+              if (msg.op === "publish") {
+                if (window.failPublish) throw Error("Advertising failed");
+                window.sent.push(msg.words);
+              }
+              return { relay: enabled };
+            },
+          },
+        };
+        if (apple === "mac") {
+          handlers.desktop = {
+            async postMessage(body) {
+              const req = JSON.parse(body);
+              return JSON.stringify({
+                ok: true,
+                result: req.reserve
+                  ? { seq: seq++, expiresAt: Date.now() + 4000 }
+                  : { revision: 1 },
+              });
+            },
+          };
+        }
+        window.webkit = { messageHandlers: handlers };
+        if (apple)
+          localStorage.setItem(
+            "lumasync.broadcast.v1",
+            JSON.stringify({
+              id: [18, 52, 86],
+              group: 1,
+              seq: 7,
+              groups: [],
+            }),
+          );
+      } else window.AndroidBridge = { postMessage: (s) => mock(JSON.parse(s)) };
+    },
+    { relay, apple },
+  );
   await page.goto(new URL("../../App/web/index.html", import.meta.url).href);
   const control = (id) => page.locator('[data-action="' + id + '"]').first();
   const click = (id) => control(id).click();
@@ -76,7 +119,7 @@ async function client(t, relay = false, locale = "zh-CN") {
     return data;
   };
   const open = async () => {
-    await click("direct");
+    await click(relay ? "direct-computer" : "direct");
     if (relay) await click("choose-0");
   };
   const pair = async () => {
@@ -111,6 +154,72 @@ async function client(t, relay = false, locale = "zh-CN") {
     hold,
   };
 }
+
+for (const apple of ["ios", "mac"]) {
+  test(
+    apple +
+      " uses short UUIDs locally without scanning and offers a separate computer route",
+    async (t) => {
+      const { page, pair, click, sent, control } = await client(
+        t,
+        false,
+        "en-US",
+        apple,
+      );
+      await control("direct-computer").waitFor();
+      await pair();
+      await click("direct-off");
+      const [pairing, probe, off] = await sent(3);
+      assert.deepEqual(
+        pairing,
+        [78, 0x807f, 0x2000, 0x0507, 0xdfff, 0xdefe, 0x3212, 0x7637, 0x2005],
+      );
+      assert.deepEqual(
+        probe,
+        [78, 0x807f, 0x2000, 0x0508, 0x1412, 0x2157, 0x2041, 0x2002, 0x2001],
+      );
+      assert.equal(off[6] ^ (off[2] + 2), 0x42);
+      const requests = await page.evaluate(() => window.requests);
+      assert.deepEqual(
+        requests.map((r) => r.op),
+        ["open", "publish", "publish", "publish"],
+      );
+      assert.deepEqual(
+        requests.slice(1).map((r) => r.pair),
+        [true, false, false],
+      );
+      assert.ok(requests.slice(1).every((r) => Number.isFinite(r.expiresAt)));
+      await click("settings");
+      if (apple === "mac") {
+        await click("direct-relay");
+        await page.getByText("Stop relay", { exact: true }).click();
+        await page.getByText("Start relay", { exact: true }).waitFor();
+        assert.deepEqual(
+          await page.evaluate(() => requests.slice(-3).map((r) => r.op)),
+          ["status", "start", "stop"],
+        );
+      } else assert.equal(await control("direct-relay").count(), 0);
+    },
+  );
+}
+
+test("Apple publication failure cannot enable verification or retry through another radio", async (t) => {
+  const { page, open, click, control } = await client(t, false, "en-US", "ios");
+  await open();
+  await page.evaluate(() => {
+    window.failPublish = true;
+  });
+  await click("direct-pair");
+  await page.waitForFunction(() => window.requests.length === 2);
+  assert.equal(await control("direct-test").count(), 0);
+  assert.equal(await control("direct-save").count(), 0);
+  await click("disconnect");
+  assert.deepEqual(await page.evaluate(() => requests.map((r) => r.op)), [
+    "open",
+    "publish",
+    "close",
+  ]);
+});
 
 for (const relay of [false, true]) {
   test(
@@ -465,7 +574,7 @@ test("power-on pairing, relay and lamp controls fit narrow phones, tablets and l
       }
       await ui.control("direct").waitFor();
       await audit("home");
-      await ui.click("direct");
+      await ui.click(relay ? "direct-computer" : "direct");
       if (relay) {
         await audit("computer");
         await ui.click("choose-0");
