@@ -31,7 +31,7 @@ public struct SerialBridgeV1 {
     case acknowledgement(UInt8)
     case message(command: UInt8, payload: [UInt8])
   }
-  // Spec gap #2. Never assume a checksum scope for a physical device.
+  // The observed controller includes sync. Custom links must choose explicitly.
   public enum Scope { case includeSync, excludeSync }
   private let scope: Scope
   public init(scope: Scope) { self.scope = scope }
@@ -45,7 +45,7 @@ public struct SerialBridgeV1 {
   public func encode(_ frame: Frame) throws -> [UInt8] {
     switch frame {
     case .acknowledgement(let cmd):
-      guard Self.lengths[cmd] != nil else { throw Failure.unknownCommand }
+      guard (0xB0...0xB6).contains(cmd) else { throw Failure.unknownCommand }
       return [0xF0, cmd]
     case .message(let cmd, let payload):
       guard let range = Self.lengths[cmd] else { throw Failure.unknownCommand }
@@ -54,12 +54,13 @@ public struct SerialBridgeV1 {
       return bytes + [checksum(bytes)]
     }
   }
-  /// Decode one complete packet. A two-byte packet is a short acknowledgement.
+  /// Decode one complete packet. Telemetry requires a length and checksum.
   public func decode(_ bytes: [UInt8]) throws -> Frame {
     guard bytes.count >= 2, bytes[0] == 0xF0 else { throw Failure.malformed }
     let cmd = bytes[1]
     guard let range = Self.lengths[cmd] else { throw Failure.unknownCommand }
-    if bytes.count == 2 { return .acknowledgement(cmd) }
+    if bytes.count == 2 && cmd <= 0xB6 { return .acknowledgement(cmd) }
+    guard bytes.count >= 4 else { throw Failure.length }
     let size = Int(bytes[2])
     guard size <= 16, bytes.count == size + 4, range.contains(size) else { throw Failure.length }
     guard checksum(Array(bytes.dropLast())) == bytes.last else { throw Failure.checksum }

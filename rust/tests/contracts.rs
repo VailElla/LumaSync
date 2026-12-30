@@ -337,10 +337,14 @@ fn bridge_all_commands_and_all_len_bytes_under_both_crc_scopes() {
             };
             assert_eq!(lengths(cmd).unwrap(), (min, max));
             let ack = [0xf0, cmd];
-            assert_eq!(
-                scope.decode(&ack).unwrap().web(),
-                json!({"cmd":cmd,"ack":true})
-            );
+            if cmd <= 0xb6 {
+                assert_eq!(
+                    scope.decode(&ack).unwrap().web(),
+                    json!({"cmd":cmd,"ack":true})
+                );
+            } else {
+                assert!(scope.decode(&ack).is_err());
+            }
             assert!(scope.host(&ack).is_err());
             for n in 0..=255 {
                 let body = vec![1; n];

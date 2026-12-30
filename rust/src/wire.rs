@@ -102,6 +102,9 @@ impl Scope {
         let cmd = frame[1];
         lengths(cmd)?;
         if frame.len() == 2 {
+            if cmd > 0xb6 {
+                return Err("Truncated bridge telemetry".into());
+            }
             return Ok(Packet { cmd, payload: None });
         }
         if frame.len() != usize::from(frame[2]) + 4 {
@@ -142,6 +145,10 @@ impl Packet {
             return json!({"cmd":self.cmd,"ack":true});
         };
         let info = match self.cmd {
+            0xb1 => json!({
+                "targetMask":p[0], "chGrp":p[1], "powerOn":p[2],
+                "dim":p[3], "cct":p[4], "mode":p[5]
+            }),
             184 => {
                 json!({"fire":p[0],"phase":p[1],"mask":p[2],"gid":p[3],"dim":p[4],"cct":p[5],"pulseMs":u32::from(u16::from_le_bytes([p[6],p[7]]))*5,"mode":p[8]})
             }
