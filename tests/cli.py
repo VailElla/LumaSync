@@ -146,7 +146,7 @@ def verify(exe):
             url = json.loads(server.stdout.readline())["result"]["url"]
             assert url == "http://127.0.0.1:43167/"
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            for page in ["", "client.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
+            for page in ["", "client.js", "appearance.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.status == 200 and len(resp.read()) > 300, page
             for page in ["lumasync.svg", "favicon.ico", "fixtures.svg"]:

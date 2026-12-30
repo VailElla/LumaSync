@@ -3,7 +3,10 @@ package io.github.vailella.lumasync;
 
 import android.app.Activity;
 import android.content.*;
+import android.content.res.Configuration;
 import android.net.Uri;
+import android.view.View;
+import android.view.WindowInsetsController;
 import android.os.*;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
@@ -28,7 +31,6 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         viewport = new FrameLayout(this);
-        viewport.setBackgroundColor(getColor(R.color.surface));
         if (Build.VERSION.SDK_INT >= 35) {
             viewport.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars()
@@ -38,7 +40,43 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(viewport);
+        applyAppearance();
         bound = bindService(new Intent(this, BluetoothService.class), connection, BIND_AUTO_CREATE);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        applyAppearance();
+        if (session != null) session.refreshAppearance();
+    }
+
+    static boolean systemDark(Context context) {
+        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    static String appearance(Context context) {
+        return context.getSharedPreferences("display", MODE_PRIVATE).getString("appearance", "auto");
+    }
+
+    void applyAppearance() {
+        String mode = appearance(this);
+        boolean dark = mode.equals("dark") || (mode.equals("auto") && systemDark(this));
+        int color = dark ? 0xff0d1320 : 0xfff4f7fb;
+        viewport.setBackgroundColor(color);
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(color);
+            getWindow().setNavigationBarColor(color);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : mask, mask);
+        } else {
+            View decor = getWindow().getDecorView();
+            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility((decor.getSystemUiVisibility() & ~mask) | (dark ? 0 : mask));
+        }
     }
 
     void pickFile(ValueCallback<Uri[]> cb) {

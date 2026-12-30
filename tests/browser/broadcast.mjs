@@ -5,6 +5,11 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+async function choose(page, id, value) {
+  await page.locator("#" + id).click();
+  await page.locator(`#picker .choices button[value="${value}"]`).click();
+}
+
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 let browser;
 before(async () => {
@@ -413,7 +418,7 @@ test("handheld changes reach a paired light through the relay, never through the
       [1, 66, 0, 1, 1, 0, 0],
     ],
   );
-  await ui.page.locator("#panel-group").selectOption("11");
+  await choose(ui.page, "panel-group", "11");
   await ui.click("follow");
   await ui.send(temp);
   await ui.sent(5);
@@ -704,9 +709,9 @@ for (const relay of [false, true]) {
       await ui.click("follow");
       await ui.click("follow");
       await ui.send(dim);
-      await ui.page.locator("#panel-group").selectOption("11");
+      await choose(ui.page, "panel-group", "11");
       await ui.send(off);
-      await ui.page.locator("#panel-group").selectOption("10");
+      await choose(ui.page, "panel-group", "10");
       await ui.click("follow");
       await ui.send(off);
       await ui.send(panelEvent(4, { dim: 19 }));
@@ -862,7 +867,7 @@ test("input preview distinguishes controller reports, a different group and a se
   }
   await ui.send(panelEvent(1, { group: 11 }));
   assert.match(await value(), /主控 B 组.*A 组/);
-  await ui.page.locator("#panel-group").selectOption("11");
+  await choose(ui.page, "panel-group", "11");
   const preview = panelEvent(2, { group: 11, dim: 61 });
   await ui.send(preview);
   assert.match(await value(), /主控 B 组.*61%/);
@@ -886,13 +891,13 @@ test("returning to a saved lamp never repeats pairing or moves a binding across 
   await ui.page.locator("#lamp-group").fill("0");
   await ui.page.locator("#lamp-group").press("Tab");
   const saved = ui.page.locator("#saved-lamp");
-  assert.equal(await saved.inputValue(), "");
+  assert.equal(await saved.getAttribute("value"), "");
   await ui.click("direct-pair");
   await ui.click("direct-test");
   await ui.click("direct-save");
   await ui.click("devices");
-  assert.equal(await saved.inputValue(), "0");
-  await saved.selectOption("1");
+  assert.equal(await saved.getAttribute("value"), "0");
+  await choose(ui.page, "saved-lamp", "1");
   await ui.send(off);
   await ui.sent(4);
   await ui.click("adjust");

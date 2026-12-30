@@ -7,14 +7,14 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0d1320" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f4f7fb" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'"
     />
     <title>LumaSync</title>
     <link rel="icon" type="image/svg+xml" sizes="any" href="lumasync.svg" />
+    <script src="appearance.js"></script>
     <link rel="stylesheet" href="style.css" />
     <script defer src="engine.js"></script>
     <script defer src="core.js"></script>
@@ -44,6 +44,7 @@
       <section id="monitor" hidden></section>
     </main>
     <div id="toast" role="status" hidden></div>
+    <dialog id="picker" aria-labelledby="picker-title"></dialog>
     <dialog id="dialog">
       <div id="prompt"></div>
       <div class="row spread">

@@ -25,13 +25,23 @@ enum Entry {
 }
 
 struct StudioApp: App {
+  @AppStorage("appearance") private var appearance = "auto"
   #if os(iOS)
+  private var scheme: ColorScheme? {
+    switch appearance {
+    case "light": return .light
+    case "dark": return .dark
+    default: return nil
+    }
+  }
+
   @UIApplicationDelegateAdaptor(BluetoothAppDelegate.self) var appDelegate
   #endif
   var body: some Scene {
     WindowGroup {
-      StudioView()
+      StudioView(appearance: appearance)
         #if os(iOS)
+        .preferredColorScheme(scheme)
         // The page owns all four safe areas, including the landscape sensor housing.
         .ignoresSafeArea(.container)
         #endif
@@ -52,20 +62,50 @@ typealias NativeView = UIViewRepresentable
 #endif
 
 struct StudioView: NativeView {
+  let appearance: String
   func makeCoordinator() -> Controller { Controller() }
   #if os(macOS)
   func makeNSView(context: Context) -> WKWebView { context.coordinator.makeWebView() }
-  func updateNSView(_ view: WKWebView, context: Context) {}
+  func updateNSView(_ view: WKWebView, context: Context) {
+    context.coordinator.updateAppearance(appearance)
+  }
   static func dismantleNSView(_ view: WKWebView, coordinator: Controller) { coordinator.close(view) }
   #else
   func makeUIView(context: Context) -> WKWebView { context.coordinator.makeWebView() }
-  func updateUIView(_ view: WKWebView, context: Context) {}
+  func updateUIView(_ view: WKWebView, context: Context) {
+    context.coordinator.updateAppearance(appearance)
+  }
   static func dismantleUIView(_ view: WKWebView, coordinator: Controller) { coordinator.close(view) }
   #endif
 }
 
 final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
   weak var view: WKWebView?
+  private var appearance = "auto"
+  private static func mode(_ value: String?) -> String {
+    guard let value, value == "dark" || value == "light" else { return "auto" }
+    return value
+  }
+  #if os(macOS)
+  // Clearing the SwiftUI preference can leave an existing window pinned.
+  // Nil on the window restores live inheritance from the application.
+  private func updateWindowAppearance() {
+    switch appearance {
+    case "dark": view?.window?.appearance = NSAppearance(named: .darkAqua)
+    case "light": view?.window?.appearance = NSAppearance(named: .aqua)
+    default: view?.window?.appearance = nil
+    }
+  }
+  #endif
+  func updateAppearance(_ value: String) {
+    let mode = Self.mode(value)
+    guard mode != appearance else { return }
+    appearance = mode
+    #if os(macOS)
+    updateWindowAppearance()
+    #endif
+    view?.evaluateJavaScript("window.applyAppearance?.('\(mode)')")
+  }
   #if os(macOS)
   private lazy var radio = Radio { [weak self] event in self?.emit(event) }
   private lazy var panel = Radio { [weak self] event in
@@ -87,6 +127,10 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     panel.counterpart = radio
     #endif
     let configuration = WKWebViewConfiguration()
+    appearance = Self.mode(UserDefaults.standard.string(forKey: "appearance"))
+    configuration.userContentController.add(self, name: "appearance")
+    configuration.userContentController.addUserScript(WKUserScript(
+      source: "window.lumaAppearance = '\(appearance)'", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     configuration.userContentController.add(self, name: "lighting")
     configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "broadcast")
     #if os(macOS)
@@ -129,6 +173,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     panel.close()
     web.configuration.userContentController.removeScriptMessageHandler(forName: "desktop", contentWorld: .page)
     #endif
+    web.configuration.userContentController.removeScriptMessageHandler(forName: "appearance")
     web.configuration.userContentController.removeScriptMessageHandler(forName: "lighting")
   }
   private func trusted(_ message: WKScriptMessage) -> Bool {
@@ -147,7 +192,12 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard trusted(message), message.name == "lighting",
+    guard trusted(message) else { return }
+    if message.name == "appearance" {
+      UserDefaults.standard.set(Self.mode(message.body as? String), forKey: "appearance")
+      return
+    }
+    guard message.name == "lighting",
           let body = message.body as? [String: Any] else { return }
     #if os(iOS)
     MobileSession.shared.handle(body, from: self)
@@ -186,6 +236,7 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
       return completionHandler(nil)
     }
     let panel = NSOpenPanel()
+    panel.appearance = webView.window?.appearance
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
     panel.allowedContentTypes = [.json]
@@ -193,13 +244,23 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   }
   #endif
 
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    #if os(macOS)
+    updateWindowAppearance()
+    #endif
+    webView.evaluateJavaScript("window.applyAppearance?.('\(appearance)')")
+    #if os(iOS)
+    runSelfTest(webView)
+    #endif
+  }
+
   #if os(iOS)
   private var selfTestReport: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("self-test.json")
   }
 
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+  private func runSelfTest(_ webView: WKWebView) {
     guard CommandLine.arguments.contains("--self-test") else { return }
     var finalPage = "devices"
     let landscape = CommandLine.arguments.contains("--landscape")
