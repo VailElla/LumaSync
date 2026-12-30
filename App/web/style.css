@@ -16,6 +16,7 @@
   --selected: #12363e;
   --outline: #339897;
   --danger: #ffafa0;
+  --control: #667e99;
   font:
     15px/1.5 -apple-system,
     BlinkMacSystemFont,
@@ -25,26 +26,25 @@
   background: var(--bg);
   color: var(--text);
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f4f7fb;
-    --rail: #ffffff;
-    --card: #ffffff;
-    --edge: #d7e0ea;
-    --soft: #e8eff6;
-    --hover: #d9e6ef;
-    --input: #f5f8fc;
-    --muted: #52637b;
-    --body: #3d526c;
-    --text: #102339;
-    --accent: #006c77;
-    --accent-ink: #fff;
-    --accent-hover: #00515d;
-    --selected: #d9f5f2;
-    --outline: #269790;
-    --danger: #b63829;
-  }
+:root[data-scheme="light"] {
+  color-scheme: light;
+  --bg: #f4f7fb;
+  --rail: #ffffff;
+  --card: #ffffff;
+  --edge: #d7e0ea;
+  --soft: #e8eff6;
+  --hover: #d9e6ef;
+  --input: #f5f8fc;
+  --muted: #52637b;
+  --body: #3d526c;
+  --text: #102339;
+  --accent: #006c77;
+  --accent-ink: #fff;
+  --accent-hover: #00515d;
+  --selected: #d9f5f2;
+  --outline: #197e79;
+  --danger: #b63829;
+  --control: #708299;
 }
 * {
   box-sizing: border-box;
@@ -65,6 +65,16 @@ body {
   overflow: hidden;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+/* Keep scrolling content clear of the status bar in edge-to-edge WebViews. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  pointer-events: none;
+  z-index: 2;
 }
 aside {
   background: var(--rail);
@@ -92,7 +102,6 @@ nav {
 }
 button,
 input,
-select,
 textarea {
   font: inherit;
   color: inherit;
@@ -103,7 +112,6 @@ textarea {
   padding: 10px 14px;
 }
 button,
-select,
 input[type="range"],
 input[type="checkbox"] {
   cursor: pointer;
@@ -289,9 +297,10 @@ h3 {
   gap: 8px;
 }
 input,
-select,
+.picker,
 textarea {
   background: var(--input);
+  border-color: var(--control);
   width: 100%;
 }
 input[type="range"] {
@@ -350,14 +359,15 @@ label.field {
   color: var(--muted);
 }
 .field input,
-.field select {
+.field .picker {
   min-height: 44px;
   font-size: 16px;
   color: var(--text);
 }
-.field select {
-  appearance: none;
-  height: 46px;
+.field .picker {
+  text-align: left;
+  font-weight: 400;
+  min-height: 46px;
   padding-right: 34px;
   background-image:
     linear-gradient(45deg, transparent 50%, currentColor 50%),
@@ -405,6 +415,9 @@ output {
 .timeline .chosen {
   border-color: #fff;
 }
+details:not([open]) > .stack {
+  display: none;
+}
 details summary {
   cursor: pointer;
   color: var(--body);
@@ -423,8 +436,8 @@ code {
   overflow-wrap: anywhere;
 }
 pre {
-  background: #101318;
-  color: #cfdae6;
+  background: var(--input);
+  color: var(--body);
   padding: 14px;
   border-radius: 12px;
   max-height: 48vh;
@@ -685,27 +698,25 @@ button.wide {
   color: #c8e5f1;
   background: #1d282f;
 }
-@media (prefers-color-scheme: light) {
-  #connection.confirmed {
-    color: #12674b;
-    background: #def6ec;
-    border-color: #99d9c3;
-  }
-  #connection.confirmed:before {
-    background: #00815c;
-    box-shadow: none;
-  }
-  #connection.waiting:before {
-    background: #a76000;
-  }
-  .warning {
-    color: #7f3d0e;
-    background: #fff0da;
-  }
-  #feedback {
-    color: #174f72;
-    background: #deeffb;
-  }
+:root[data-scheme="light"] #connection.confirmed {
+  color: #12674b;
+  background: #def6ec;
+  border-color: #99d9c3;
+}
+:root[data-scheme="light"] #connection.confirmed:before {
+  background: #00815c;
+  box-shadow: none;
+}
+:root[data-scheme="light"] #connection.waiting:before {
+  background: #a76000;
+}
+:root[data-scheme="light"] .warning {
+  color: #7f3d0e;
+  background: #fff0da;
+}
+:root[data-scheme="light"] #feedback {
+  color: #174f72;
+  background: #deeffb;
 }
 #panel-value {
   font-size: 16px;
@@ -741,7 +752,7 @@ details[open] summary {
 details .stack {
   gap: 12px;
 }
-/* Give the native checksum picker enough room for its full prompt on phones. */
+/* Give the checksum picker enough room for its full prompt on phones. */
 #manual .stack {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -752,7 +763,7 @@ details .stack {
 #manual .field {
   min-width: 0;
 }
-#manual select {
+#manual .picker {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -828,10 +839,11 @@ label:has(input[type="checkbox"]) {
 }
 .timeline button {
   min-width: 90px;
-  background: linear-gradient(#0002, #0009), var(--glow);
+  background: linear-gradient(#0009, #000b), var(--glow);
 }
 .timeline .chosen {
   border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--card);
 }
 @media (max-width: 690px) {
   .hero {
@@ -1260,4 +1272,53 @@ dialog {
   #panel {
     gap: 10px;
   }
+}
+
+
+#picker {
+  padding: 20px;
+}
+#picker .choices {
+  display: grid;
+  gap: 6px;
+  margin-block: 14px;
+}
+#picker button {
+  width: 100%;
+}
+#picker .choices button {
+  text-align: left;
+}
+#picker.groups .choices {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#picker.groups .choices button {
+  padding-inline: 6px;
+  text-align: center;
+}
+#picker [aria-pressed="true"]::after {
+  content: "✓";
+  float: right;
+}
+.appearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.appearance button {
+  flex: 1 1 auto;
+  padding-inline: 10px;
+  font-size: 14px;
+}
+.appearance svg {
+  width: 18px;
+  height: 18px;
+}
+input::placeholder, textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
 }

@@ -102,6 +102,9 @@ impl Scope {
         let cmd = frame[1];
         lengths(cmd)?;
         if frame.len() == 2 {
+            if cmd > 0xb6 {
+                return Err("Truncated bridge telemetry".into());
+            }
             return Ok(Packet { cmd, payload: None });
         }
         if frame.len() != usize::from(frame[2]) + 4 {
@@ -142,6 +145,31 @@ impl Packet {
             return json!({"cmd":self.cmd,"ack":true});
         };
         let info = match self.cmd {
+            0xb0 => json!({
+                "enable":p[0], "targetMask":p[1], "syncMode":p.get(2), "flashMode":p.get(3)
+            }),
+            0xb1 => json!({
+                "targetMask":p[0], "chGrp":p[1], "powerOn":p[2],
+                "dim":p[3], "cct":p[4], "mode":p[5]
+            }),
+            0xb2 => json!({
+                "hue":u16::from_le_bytes([p[0],p[1]]), "sat":p[2],
+                "fxGrp":p[3], "fxSub":p[4], "singleTrig":p[5]
+            }),
+            0xb3 => json!({
+                "step":p[0], "targetMask":p[1], "gid":p[2], "mode":p[3], "dim":p[4], "cct":p[5],
+                "hue":u16::from_le_bytes([p[6],p[7]]), "sat":p[8],
+                "durationTicks":u16::from_le_bytes([p[9],p[10]]), "flags":p[11],
+                "fxGrp":p.get(12), "fxSub":p.get(13)
+            }),
+            0xb4 => json!({
+                "op":p[0], "presetId":p.get(1), "loopCount":p.get(2), "totalSteps":p.get(3)
+            }),
+            0xb5 => json!({
+                "pulseTicks":u16::from_le_bytes([p[0],p[1]]), "peakDim":p[2], "peakCct":p[3],
+                "baseDim":p[4], "baseCct":p[5], "flags":p[6], "syncGid":p.get(7)
+            }),
+            0xb6 => json!({"queryType":p.first()}),
             184 => {
                 json!({"fire":p[0],"phase":p[1],"mask":p[2],"gid":p[3],"dim":p[4],"cct":p[5],"pulseMs":u32::from(u16::from_le_bytes([p[6],p[7]]))*5,"mode":p[8]})
             }

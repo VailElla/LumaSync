@@ -21,6 +21,14 @@ Desktop interfaces and [CLI](../CLI.md) read and edit one studio. Each transacti
 
 Mobile clients keep settings, groups and scenes in private WebView storage. Mesh keys, addresses and connection details are excluded from snapshots. File import uses the system picker and a JSON object with `netKey` and `appKey` as two 32-character hexadecimal strings. Only import material you are authorized to use. Key bytes stay in session memory and are cleared when the user disconnects, changes profile, leaves the page or chooses Clear keys.
 
+## Appearance
+
+Under **Settings → Appearance**, choose **Auto**, **Light** or **Dark**. Auto is the default. It follows manual and scheduled system changes while the app is open. The [four-client comparison](../appearance-review.png) shows each manual setting after relaunch.
+
+The display preference is separate from the shared studio, scene files and hardware state. Windows stores it in the browser profile at the fixed loopback origin. Apple uses app preferences and applies the override to each window. Android keeps it in private preferences and passes night-mode changes to the retained WebView. Returning to Auto releases the override. The page updates its palette and browser colors in place, keeping open menus, drafts and pending confirmations intact. The discovery illustration keeps its dark stage in either palette.
+
+For local review, switch the system appearance with a language menu and then a scene confirmation open. Verify that the selection, typed name and pending decision survive. Pin each manual setting, switch the system to its opposite and relaunch. Return to Auto without changing the system again. Check that both the window and the page immediately take the opposite appearance, then repeat the live change. Use only simulated radio input for connected screens.
+
 ## Transport coverage
 
 ### White-light output without a controller

@@ -10,14 +10,18 @@ import icon
 icon.check_android()
 artwork = {"App/web/lumasync.svg", "App/web/fixtures.svg"}
 
+# Only these reviewed, metadata-free simulator and desktop contact sheets
+# may be published as binary files.
+reviewed_sheets = {
+    "docs/visual-review.png": "6bec858745bb0d030f9838c6d72c4df1fe5f9838df7a107ff8eba7fd9581e912",
+    "docs/appearance-review.png": "2ff84fbbeb71219c012aa7ff6ba04a7827163d351aa9bd77b59cbb74fc5db627",
+}
+
 files = subprocess.check_output(["git", "ls-files", "-z"]).decode().strip("\0").split("\0")
 for name in files:
     path = pathlib.Path(name)
-    if name == "docs/visual-review.png":
-        # Permit only this reviewed, metadata-free contact sheet. All other files stay text-only.
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == (
-            "6bec858745bb0d030f9838c6d72c4df1fe5f9838df7a107ff8eba7fd9581e912"
-        ), name
+    if name in reviewed_sheets:
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == reviewed_sheets[name], name
         continue
     assert name in artwork or name == "scripts/requirements-icons.txt" or path.suffix in {".swift", ".h", ".md", ".yml", ".py", ".js", ".css", ".html", ".cs",
                            ".csproj", ".sh", ".xml", ".java", ".plist", ".mjs", ".rs", ".toml", ".lock", ".pbxproj", ".xcscheme", ".entitlements", ".xcconfig"} or path.name in {

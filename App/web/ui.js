@@ -66,13 +66,37 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       "number",
       `min="${min}" max="${max}" step="${step}" required`,
     );
+  // A system picker can retain the old colors while open. Keep choices in
+  // the same document as the current draft and confirmation dialogs.
   const select = (id, label, value, items) =>
-    `<label class="field">${label}<select id="${id}">${Object.entries(items)
-      .map(
-        ([k, v]) =>
-          `<option value="${esc(k)}" ${String(value) === k ? "selected" : ""}>${esc(v)}</option>`,
-      )
-      .join("")}</select></label>`;
+    `<label class="field">${label}<button type="button" class="picker" id="${id}"
+      value="${esc(value)}" aria-haspopup="dialog" data-items="${esc(JSON.stringify(items))}">${esc(items[value])}</button></label>`;
+  function openPicker(control) {
+    const picker = $("picker");
+    picker.classList.toggle("groups", control.id === "panel-group");
+    const choices = Object.entries(JSON.parse(control.dataset.items))
+      .map(([value, label]) => {
+        const active = control.value === value;
+        return `<button type="button" value="${esc(value)}" class="${active ? "active" : ""}"
+          aria-pressed="${active}">${esc(label)}</button>`;
+      })
+      .join("");
+    picker.innerHTML =
+      `<h2 id="picker-title">${esc(control.parentElement.firstChild.textContent)}</h2>` +
+      `<div class="choices">${choices}</div><button class="flat">${t("Cancel", "取消")}</button>`;
+    picker.onclick = (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      picker.close();
+      if (!control.isConnected || !button.closest(".choices") || button.value === control.value) return;
+      control.value = button.value;
+      control.textContent = button.textContent;
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      $(control.id)?.focus({ preventScroll: true });
+    };
+    picker.showModal();
+    picker.querySelector(".active")?.focus();
+  }
   const displayValue = (id, value) => {
     if (id.endsWith("-hue")) return value + "°";
     if (
@@ -92,6 +116,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   const fields = (body) => `<div class="fields">${body}</div>`;
   const title = (body) => `<h2>${body}</h2>`;
   const icons = {
+    auto: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 3v18 M15 5v14 M18 7v10",
+    light: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+    dark: "M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",
     devices:
       "M7 4h10l3 8H4l3-8zM7 16l-2 3m12-3 2 3M12 16v5",
     lights: "M3 8h3m5 0h10M3 16h10m5 0h3M11 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
@@ -2181,9 +2208,33 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     const target = link.native ? "" : ' target="_blank"';
     return `<p><a href="https://github.com/VailElla/LumaSync${path}" rel="noreferrer noopener"${target}>${label}</a></p>`;
   }
+  function appearance() {
+    const modes = {
+      auto: t("Auto", "自动"),
+      light: t("Light", "浅色"),
+      dark: t("Dark", "深色"),
+    };
+    const options = Object.entries(modes).map(([mode, label]) => {
+      const selected = mode === document.documentElement.dataset.appearance;
+      return `<button data-mode="${mode}" aria-pressed="${selected}" class="${selected ? "active" : ""}">${icon(mode)}${label}</button>`;
+    });
+    return card(
+      title(t("Appearance", "外观")) +
+      `<div class="appearance" role="group" aria-label="${t("Appearance", "外观")}">${options.join("")}</div>` +
+      note(t("Auto follows the system appearance.", "自动模式跟随系统外观。")),
+    );
+  }
+  document.addEventListener("appearancechange", () => {
+    for (const button of document.querySelectorAll("[data-mode]")) {
+      const selected = button.dataset.mode === document.documentElement.dataset.appearance;
+      button.setAttribute("aria-pressed", String(selected));
+      button.classList.toggle("active", selected);
+    }
+  });
   function settings() {
     const s = state.settings;
     return (
+      appearance() +
       card(
         title(t("Preferences", "偏好设置")) +
           select("s-language", t("Language", "语言"), s.language, {
@@ -2237,6 +2288,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     );
   }
   function render() {
+    if ($("picker").open) $("picker").close();
     document.documentElement.lang = t("en", "zh-CN");
     $("nav").setAttribute("aria-label", t("Navigation", "主导航"));
     $("nav").innerHTML = Object.entries(tabs())
@@ -2755,6 +2807,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     render();
   }
   document.addEventListener("click", (e) => {
+    const picker = e.target.closest(".picker");
+    if (picker) return openPicker(picker);
+    const mode = e.target.closest("[data-mode]");
+    if (mode) {
+      try {
+        window.setAppearance(mode.dataset.mode);
+      } catch {
+        toast(t("Storage unavailable. Changes are temporary.", "无法写入本地存储，更改仅在本次运行有效。"));
+      }
+      return;
+    }
     const button = e.target.closest("[data-action]");
     origin = button?.getBoundingClientRect();
     const id = button?.dataset.action;

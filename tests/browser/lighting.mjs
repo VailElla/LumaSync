@@ -597,6 +597,9 @@ test("offline art resolves in wide and compact layouts under both appearances", 
   await page.locator(".fixture").waitFor();
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(
+      (scheme) => document.documentElement.dataset.scheme === scheme, colorScheme,
+    );
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       const style = await page.evaluate(async () => {

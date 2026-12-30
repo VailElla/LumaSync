@@ -41,6 +41,7 @@ public final class BluetoothService extends Service {
         if (web == null) createRuntime();
         context.setBaseContext(activity);
         viewport.addView(web);
+        refreshAppearance();
     }
 
     void detach(MainActivity activity) {
@@ -52,6 +53,15 @@ public final class BluetoothService extends Service {
             choose(pending).error("Permission cancelled");
             pending = null;
         }
+    }
+
+    void refreshAppearance() {
+        if (web == null) return;
+        boolean dark = MainActivity.systemDark(this);
+        String mode = MainActivity.appearance(this);
+        if (!mode.equals("auto")) dark = mode.equals("dark");
+        web.setBackgroundColor(dark ? 0xff0d1320 : 0xfff4f7fb);
+        web.evaluateJavascript("window.refreshAppearance?.()", null);
     }
 
     private void createRuntime() {
@@ -102,6 +112,20 @@ public final class BluetoothService extends Service {
             }
         });
         web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public String appearance() {
+                return MainActivity.appearance(BluetoothService.this);
+            }
+            @JavascriptInterface public boolean systemDark() {
+                return MainActivity.systemDark(BluetoothService.this);
+            }
+            @JavascriptInterface public void setAppearance(String mode) {
+                if (!"light".equals(mode) && !"dark".equals(mode) && !"auto".equals(mode)) return;
+                getSharedPreferences("display", MODE_PRIVATE).edit().putString("appearance", mode).apply();
+                main.post(() -> {
+                    if (host != null) host.applyAppearance();
+                    refreshAppearance();
+                });
+            }
             @JavascriptInterface public void postMessage(String json) {
                 if (json.length() > 2048) return;
                 main.post(() -> {

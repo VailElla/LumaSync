@@ -89,6 +89,12 @@ def verify(exe):
             assert call(*flags, "frame", "loop", frame)["frame"] == "F0B1"
             call(*flags, "frame", "decode", frame[:-2]+"FF", fail=True)
             call(*flags, "frame", "encode", "BA", "00"*13, fail=True)
+        for cmd in ["B8", "B9", "BA"]:
+            call("frame", "decode", "F0"+cmd, fail=True)
+        for cct, frame in [(46, "F0B106400A01052E0132"), (65, "F0B106400A0105410170")]:
+            assert call("--scope", "include", "frame", "decode", frame)["info"] == {
+                "targetMask": 64, "chGrp": 10, "powerOn": 1, "dim": 5, "cct": cct, "mode": 1}
+            call("--scope", "exclude", "frame", "decode", frame, fail=True)
         call("serial", "COM1", "F0B1", fail=True)
         assert call("light", "on=on", "mask=2", "gid=4")["rx"]["ack"]
         call("dim", "40")
@@ -140,7 +146,7 @@ def verify(exe):
             url = json.loads(server.stdout.readline())["result"]["url"]
             assert url == "http://127.0.0.1:43167/"
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            for page in ["", "client.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
+            for page in ["", "client.js", "appearance.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.status == 200 and len(resp.read()) > 300, page
             for page in ["lumasync.svg", "favicon.ico", "fixtures.svg"]:

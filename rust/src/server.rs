@@ -51,6 +51,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/favicon.ico" | "/lumasync.svg" => ("image/svg+xml", file!("lumasync.svg")),
         "/fixtures.svg" => ("image/svg+xml", file!("fixtures.svg")),
         "/style.css" => ("text/css; charset=utf-8", file!("style.css")),
+        "/appearance.js" => (js, file!("appearance.js")),
         "/engine.js" => (js, file!("engine.js")),
         "/core.js" => (js, file!("core.js")),
         "/wire.js" => (js, file!("wire.js")),

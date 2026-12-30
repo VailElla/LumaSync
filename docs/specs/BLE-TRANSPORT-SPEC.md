@@ -24,8 +24,8 @@ Used when an external BLE bridge or coprocessor interfaces with an embedded ligh
 
 - **Link**: `115200 bps`, `8N1`.
 - **Frame Layout**: `[0xF0] [CMD:1] [LEN:1] [PAYLOAD:LEN] [CRC8:1]`
-- **Short Acknowledgement**: `[0xF0] [CMD:1]` (2 bytes).
-- **Checksum**: Standard **CRC-8/MAXIM-DOW** (polynomial `0x31`, reflected `0x8C`, init `0x00`, xorout `0x00`).
+- **Short acknowledgement**: MCU → host only, `F0 CMD` for B0–B6, with no length or CRC. Receipt alone does not confirm execution. B8, B9 and BA always require the full length-framed message. Buffer a two-byte telemetry prefix in a stream and reject it as a standalone packet. A B6 ACK cannot supply status. Wait for a valid B9 before enabling discovered output.
+- **Checksum**: Standard **CRC-8/MAXIM-DOW** (polynomial `0x31`, reflected `0x8C`, init `0x00`, xorout `0x00`). The documented bridge includes `F0`, CMD, LEN and every payload byte, in that order. Never include the checksum itself. A custom link must explicitly select `include` or `exclude` (CMD through payload only). Never infer scope by retrying a failed write.
 - **Hard Safety Limit**: For extension commands `0xB0–0xBF`, enforce **`LEN <= 16`** (total frame `<= 20` bytes) to guarantee safe bounds inside fixed 22-byte receiver buffers.
 - **Endianness**: Little-endian for all multi-byte integers (`u16le`).
 - **Time Unit**: `1 tick = 5 ms`.
@@ -45,11 +45,46 @@ Used when an external BLE bridge or coprocessor interfaces with an embedded ligh
 | `0xB9` | MCU → Host | `12` | `ver:1, enable:1, target_mask:1, sync_mode:1, tl_state:1, preset_id:1, cur_step:1, total_steps:1, flash_mode:1, focus_grp:1, fire_count:1, tx_seq:1` | Controller status telemetry |
 | `0xBA` | MCU → Host | `12` | `step_idx:1, target_mask:1, gid:1, mode:1, dim:1, cct:1, hue:u16le, sat:1, fx_grp:1, fx_sub:1, flags:1` | Timeline step (`0–15`) or live control (`0xFF`) broadcast frame |
 
+### Captured controller frames and B1 units
+
+The [independent controller observations](PANEL-LINK.md#hardware-evidence) used service FEC0, write FEC7 and notify FEC8. These three requests distinguish the two scopes. Only the complete frames in the middle column were observed.
+
+| Request | Captured bytes, including CRC | Calculated CRC if F0 were skipped |
+| --- | --- | --- |
+| Read status | `F0 B6 01 00 D8` | `A9` |
+| On, 5%, 4600 K | `F0 B1 06 40 0A 01 05 2E 01 32` | `92` |
+| On, 5%, 6500 K | `F0 B1 06 40 0A 01 05 41 01 70` | `D0` |
+
+Both B1 writes received `F0 B1`. The lamp did not visibly change. The two samples establish only mask 40, group 0A, power 01, dim 05, CCT 2E/41 and mode 01 (hex). The documented controller uses percent and hundreds of kelvin. The [panel input ranges](PANEL-LINK.md#panel-input-v1) do not establish the full B1 output ranges. Other group codes, including the meanings of 50 and FF, need independent confirmation under [issue #2](https://github.com/VailElla/LumaSync/issues/2). Never expand an unknown group to all groups. Preserve all six bytes independently in raw decoding, including unknown power, mask and mode values. Do not derive them from studio radio or exposure settings.
+
+### Synthetic framing fixtures
+
+The following are offline checksum and field-order tests, without evidence of delivery. The last column replaces only the final byte for the alternate scope. B8 carries 20 ticks (100 ms). BA uses the live marker FF and hue 256.
+
+| Full frame with sync covered | CRC excluding sync |
+| --- | --- |
+| `F0 B0 02 07 40 50` | `F6` |
+| `F0 B2 06 00 01 32 01 02 00 7E` | `DE` |
+| `F0 B3 0C 00 40 0A 01 05 2E 00 01 32 64 00 03 36` | `6A` |
+| `F0 B4 01 00 97` | `E6` |
+| `F0 B5 07 14 00 64 41 05 2E 01 1B` | `B4` |
+| `F0 B6 00 25` | `A8` |
+| `F0 B8 09 02 01 40 0A 64 41 14 00 01 40` | `B6` |
+| `F0 B9 0C 02 07 40 00 01 00 00 01 00 0A 02 03 45` | `19` |
+| `F0 BA 0C FF 40 0A 01 05 2E 00 01 32 01 02 03 FE` | `A2` |
+
 ---
 
 ## 3. Pluggable BLE Lighting Profiles
 
-Each profile is implemented independently inside `StrobeBLE` against a common abstract `LightingTransport` protocol.
+The shared Rust core tests envelopes separately from radio delivery. The Swift reference adapter accepts an injected transport. These are the limits of the offline fixtures for [issue #2](https://github.com/VailElla/LumaSync/issues/2).
+
+| Profile | Offline check | Still requires independent evidence |
+| --- | --- | --- |
+| A / D | 1828 → 2ADD, D notifications on 2ADE. Pass through only complete caller-supplied authenticated PDUs. | Destination, IV, sequence, key use and application envelopes. Do not generate Mesh test traffic. |
+| B | ASCII `123456789` appends `C3 31`. Require a supplied full write UUID under the documented prefix. | Complete characteristic assignments and command bodies for each variant |
+| C | Same body with prefix `55 AA` and suffix `37 4B`. Legacy body `01 02 04 08 10` appends XOR `1F`. | Command layouts, choice of C304/C305 per device and both full legacy UUID suffixes |
+| E | The white-light reference examples below locate values within the five data bytes. The company ID is separate from the 16 bytes. | Other command bodies, mobile addressing, pairing, carry behavior and optical response. Observations alone are read-only. |
 
 ### `ProtocolProfileA` — Encrypted Mesh Proxy & ADV Bearer
 
