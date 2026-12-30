@@ -398,7 +398,7 @@ fn bridge_requires_explicit_scope_and_distinguishes_empty_query_from_ack() {
     assert_eq!(query, json!([240, 182, 0, 37]));
     assert_eq!(
         request(json!({"op":"decode","scope":"include","data":query})),
-        json!({"cmd":182,"payload":[]})
+        json!({"cmd":182,"payload":[],"info":{"queryType":null}})
     );
     let ack = Scope::Exclude.decode(&[240, 182]).unwrap();
     assert_eq!(
@@ -459,6 +459,48 @@ fn light_frames_preserve_hue_tick_order_and_independent_flags() {
                 .is_ok(),
             hue == 360
         );
+    }
+}
+
+#[test]
+fn host_fields_match_in_cli_and_web_including_omitted_and_zero_values() {
+    for (cmd, body, info) in [
+        (
+            0xb0,
+            vec![7, 64],
+            json!({"enable":7,"targetMask":64,"syncMode":null,"flashMode":null}),
+        ),
+        (
+            0xb1,
+            vec![64, 10, 1, 5, 46, 1],
+            json!({"targetMask":64,"chGrp":10,"powerOn":1,"dim":5,"cct":46,"mode":1}),
+        ),
+        (
+            0xb2,
+            vec![0, 1, 50, 1, 2, 0],
+            json!({"hue":256,"sat":50,"fxGrp":1,"fxSub":2,"singleTrig":0}),
+        ),
+        (
+            0xb3,
+            vec![2, 64, 10, 1, 5, 46, 0, 1, 50, 1, 2, 3, 0],
+            json!({"step":2,"targetMask":64,"gid":10,"mode":1,"dim":5,"cct":46,"hue":256,"sat":50,"durationTicks":513,"flags":3,"fxGrp":0,"fxSub":null}),
+        ),
+        (
+            0xb4,
+            vec![1, 0, 2, 3],
+            json!({"op":1,"presetId":0,"loopCount":2,"totalSteps":3}),
+        ),
+        (
+            0xb5,
+            vec![1, 2, 100, 65, 5, 46, 1, 0],
+            json!({"pulseTicks":513,"peakDim":100,"peakCct":65,"baseDim":5,"baseCct":46,"flags":1,"syncGid":0}),
+        ),
+        (0xb6, vec![0], json!({"queryType":0})),
+    ] {
+        let bytes = frame(Scope::Include, cmd, &body);
+        let packet = Scope::Include.decode(&bytes).unwrap();
+        assert_eq!(packet.web(), json!({"cmd":cmd,"payload":body,"info":info}));
+        assert_eq!(packet.cli(&bytes)["info"], info);
     }
 }
 
