@@ -8,7 +8,7 @@
 
 常亮灯控制应用，适用于 **Windows · Android · iOS · macOS**
 
-**0.1.4** · [下载最新版本](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.5** · [下载最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 安装
 
