@@ -8,6 +8,17 @@
   const system = matchMedia("(prefers-color-scheme: dark)");
   const android = window.AndroidBridge;
   const apple = window.webkit?.messageHandlers?.appearance;
+  const favicon = document.querySelector('link[rel="icon"]');
+  const desktop = location.origin === "http://127.0.0.1:43167";
+  const manifest = document.createElement("link");
+  manifest.rel = "manifest";
+  if (desktop) document.head.append(manifest);
+
+  function updateBrand() {
+    document.querySelector(".brand img").src = favicon.href;
+  }
+  document.addEventListener("DOMContentLoaded", updateBrand, { once: true });
+
   function apply(mode) {
     if (mode !== "dark" && mode !== "light") mode = "auto";
     const dark = android?.systemDark?.() ?? system.matches;
@@ -17,6 +28,17 @@
     document.querySelector('meta[name="color-scheme"]').content = scheme;
     document.querySelector('meta[name="theme-color"]').content =
       scheme === "dark" ? "#0d1320" : "#f4f7fb";
+    favicon.href = scheme === "dark" ? "lumasync-dark.svg" : "lumasync.svg";
+    if (document.readyState !== "loading") updateBrand();
+    if (desktop) {
+      manifest.href = scheme === "dark" ? "dark.webmanifest" : "light.webmanifest";
+      if (navigator.platform.startsWith("Win"))
+        fetch("/appearance", {
+          method: "POST",
+          headers: { "X-LumaSync": "1" },
+          body: mode,
+        }).catch(() => {});
+    }
     document.dispatchEvent(new Event("appearancechange"));
   }
 

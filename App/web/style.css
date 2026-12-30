@@ -1,5 +1,6 @@
 :root {
   color-scheme: dark;
+  --app-icon: url("lumasync-dark.svg");
   --bg: #0d1320;
   --rail: #101928;
   --card: #151f30;
@@ -28,6 +29,7 @@
 }
 :root[data-scheme="light"] {
   color-scheme: light;
+  --app-icon: url("lumasync.svg");
   --bg: #f4f7fb;
   --rail: #ffffff;
   --card: #ffffff;
@@ -1028,7 +1030,7 @@ dialog {
     width: 16px;
     height: 16px;
     margin-right: 6px;
-    background: url("lumasync.svg") center / contain no-repeat;
+    background: var(--app-icon) center / contain no-repeat;
     vertical-align: -4px;
   }
   .brand,

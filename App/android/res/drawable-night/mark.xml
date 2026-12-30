@@ -1,0 +1,22 @@
+<!-- Generated from lumasync-dark.svg by scripts/icon.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1536" android:viewportHeight="1536">
+    <group android:translateX="256" android:translateY="256">
+        <path android:pathData="M 759.308 394.040 A 274.000 274.000 0 0 1 394.040 759.308 M 264.692 629.960 A 274.000 274.000 0 0 1 629.960 264.692" android:strokeWidth="72.0" android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:startX="512" android:startY="202"
+                    android:endX="512" android:endY="822"
+                    android:startColor="#F4F6F9" android:endColor="#CFD4DC"/>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M376 512a136 136 0 1 0 272 0a136 136 0 1 0 -272 0Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="512" android:startY="202"
+                    android:endX="512" android:endY="822"
+                    android:startColor="#5FA3FA" android:endColor="#2F74E0"/>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

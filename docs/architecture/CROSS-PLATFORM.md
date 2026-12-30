@@ -23,7 +23,7 @@ Mobile clients keep settings, groups and scenes in private WebView storage. Mesh
 
 ## Appearance
 
-Under **Settings → Appearance**, choose **Auto**, **Light** or **Dark**. Auto is the default. It follows manual and scheduled system changes while the app is open. The [four-client comparison](../appearance-review.png) shows each manual setting after relaunch.
+Under **Settings → Appearance**, choose **Auto**, **Light** or **Dark**. Auto is the default. It follows manual and scheduled system changes while the app is open. The [desktop and compact comparison](../appearance-review.png) shows both system appearances in Chromium.
 
 The display preference is separate from the shared studio, scene files and hardware state. Windows stores it in the browser profile at the fixed loopback origin. Apple uses app preferences and applies the override to each window. Android keeps it in private preferences and passes night-mode changes to the retained WebView. Returning to Auto releases the override. The page updates its palette and browser colors in place, keeping open menus, drafts and pending confirmations intact. The discovery illustration keeps its dark stage in either palette.
 
@@ -109,15 +109,15 @@ The asset step generates `App/web/engine.js` and `App/web/legal.js`. On macOS th
 
 ### Artwork
 
-[Compare the platform icons and offline screens](../visual-review.png). This review image uses simulator data and contains no device identifiers. Updating the sheet requires reviewing it and its digest in `scripts/check.py`.
+[Compare the platform icons](../visual-review.png) and [review the offline screens](../appearance-review.png). Both sheets are free of device identifiers. Review changes before updating their digests in `scripts/check.py`.
 
-[The app mark](../../App/web/lumasync.svg) supplies the offline header, tab icon and native exports. The two ribbons describe opposite directions of travel around one point of light. Their shape and the central gap also identify the app in a monochrome launcher. [The two fixtures](../../App/web/fixtures.svg) share that point on the connection screen. The stage stays dark under both system appearances.
+The approved [light](../../App/web/lumasync.svg), [dark](../../App/web/lumasync-dark.svg) and [monochrome](../../App/web/lumasync-mono.svg) masters share a split optical ring and a central light. Keep the SVGs self-contained. The resvg-py renderer (MIT) and Pillow (MIT-CMU) are build tools only.
 
-The export tools are build-only dependencies. The resvg-py renderer (MIT) and Pillow (MIT-CMU) do not ship in the app or the Rust and Swift packages. Use Python 3.10 or later. Keep the artwork self-contained, without external images, fonts or scripts.
-
-- Run `python3 scripts/icon.py --android` after editing the mark. The committed foreground, monochrome and status-bar drawables use the same paths. The 108 dp adaptive canvas leaves extra room around the launcher mask. The notification uses a tighter 24 dp viewport. `python3 scripts/check.py` checks the generated drawables.
-- On macOS, `python3 scripts/assets.py` exports the ten Mac frames and three 1024 px iOS/iPadOS variants. The standard image is opaque. The dark image sits on the system background and the tinted image is grayscale.
-- Windows packaging embeds individual 16–256 px images for fractional display scaling. Run `python3 tests/artwork.py` with the icon tools installed to check the exports and save a light/dark comparison to `.build/visual/icons.png`.
+- Run `python3 scripts/icon.py --android` after editing a master. Android 8 and later use density-independent adaptive vectors with day and night resources. Android 13 and later can apply launcher colors to the monochrome layer. The 24 dp notification silhouette uses the same geometry. Run `python3 scripts/check.py` and `bash tests/android.sh` after packaging to verify source and APK resources.
+- On macOS, `python3 scripts/assets.py` generates an app icon set with ten Mac frames and three full-bleed 1024 px iOS/iPadOS variants. Xcode 26 or later compiles the Mac Icon Composer document into native default, dark and tintable layers plus the legacy ICNS. The OS controls launcher appearance separately from the in-app display preference.
+- The Windows executable embeds two icon groups covering 16–256 px. The interactive launcher updates its tray icon and dedicated console when the appearance changes. Click the tray icon to reopen the studio. A shared terminal keeps its own icon. The CLI and headless `serve` command do not create a tray icon.
+- The desktop web UI switches its favicon and web app manifest with the selected palette. Both manifests use the same app ID. The [transparent mask](../../App/web/lumasync-mask.svg) preserves the ring and center when the OS supplies the color. An installed shortcut can keep the icon cached by the browser or shell.
+- Run `python3 tests/artwork.py` with the icon tools installed to check the exports and save a comparison to `.build/visual/icons.png`.
 
 ### Windows x64
 

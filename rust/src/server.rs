@@ -4,13 +4,17 @@
 use crate::{response, session};
 use lumasync::Result;
 use serde_json::{json, Value};
+#[cfg(not(windows))]
+use std::process::Command;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     sync::LazyLock,
 };
 use tiny_http::{Header, Method, Request, Response, Server};
+
+#[cfg(windows)]
+mod tray;
 
 const ADDRESS: &str = "127.0.0.1:43167";
 const ORIGIN: &str = "http://127.0.0.1:43167";
@@ -49,6 +53,11 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/" | "/index.html" => ("text/html; charset=utf-8", &DESKTOP.0),
         "/client.js" => (js, &DESKTOP.1),
         "/favicon.ico" | "/lumasync.svg" => ("image/svg+xml", file!("lumasync.svg")),
+        "/lumasync-dark.svg" => ("image/svg+xml", file!("lumasync-dark.svg")),
+        "/lumasync-mask.svg" => ("image/svg+xml", file!("lumasync-mask.svg")),
+        "/lumasync-mono.svg" => ("image/svg+xml", file!("lumasync-mono.svg")),
+        "/light.webmanifest" => ("application/manifest+json", file!("light.webmanifest")),
+        "/dark.webmanifest" => ("application/manifest+json", file!("dark.webmanifest")),
         "/fixtures.svg" => ("image/svg+xml", file!("fixtures.svg")),
         "/style.css" => ("text/css; charset=utf-8", file!("style.css")),
         "/appearance.js" => (js, file!("appearance.js")),
@@ -73,7 +82,9 @@ fn serve_request(mut req: Request, path: &Path) {
     let (mime, body) = if header(&req, "Host") != Some(ADDRESS) {
         status = 403;
         ("text/plain", "Forbidden".to_string())
-    } else if req.method() == &Method::Post && matches!(req.url(), "/session" | "/broadcast") {
+    } else if req.method() == &Method::Post
+        && matches!(req.url(), "/session" | "/broadcast" | "/appearance")
+    {
         if header(&req, "Origin") != Some(ORIGIN)
             || header(&req, "X-LumaSync") != Some("1")
             || !matches!(req.body_length(), Some(1..=1_048_576))
@@ -82,14 +93,27 @@ fn serve_request(mut req: Request, path: &Path) {
             ("text/plain", "Forbidden".into())
         } else {
             let broadcast = req.url() == "/broadcast";
+            let appearance = req.url() == "/appearance";
             let mut buf = vec![];
             let result = req
                 .as_reader()
                 .take(1_048_577)
                 .read_to_end(&mut buf)
                 .map_err(|e| e.to_string())
-                .and_then(|_| serde_json::from_slice(&buf).map_err(|_| "Expected JSON".into()))
-                .and_then(|v| {
+                .and_then(|_| {
+                    if appearance {
+                        let mode = match buf.as_slice() {
+                            b"auto" => 0,
+                            b"light" => 1,
+                            b"dark" => 2,
+                            _ => return Err("Invalid appearance".into()),
+                        };
+                        #[cfg(windows)]
+                        tray::update(mode);
+                        return Ok(json!(mode));
+                    }
+                    let v =
+                        serde_json::from_slice(&buf).map_err(|_| "Expected JSON".to_string())?;
                     if broadcast {
                         crate::publisher::request(v, Some(path))
                     } else {
@@ -127,9 +151,10 @@ pub fn serve(path: PathBuf, open: bool, json_mode: bool) -> Result<Value> {
     let url = format!("{ORIGIN}/");
     if open {
         #[cfg(windows)]
-        let result = Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .spawn();
+        let result = {
+            tray::start();
+            tray::open()
+        };
         #[cfg(target_os = "macos")]
         let result = Command::new("open").arg(&url).spawn();
         #[cfg(not(any(windows, target_os = "macos")))]

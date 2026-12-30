@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "start_url": "/",
+  "name": "LumaSync",
+  "short_name": "LumaSync",
+  "display": "standalone",
+  "theme_color": "#f4f7fb",
+  "background_color": "#f4f7fb",
+  "icons": [
+    {
+      "src": "lumasync.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "lumasync-mask.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "monochrome"
+    }
+  ]
+}

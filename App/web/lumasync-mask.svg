@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g id="symbol">
+    <g id="optical-ring" fill="none" stroke="#ffffff" stroke-width="72.0" stroke-linecap="round" stroke-opacity="0.65">
+      <path d="M 759.308 394.040 A 274.000 274.000 0 0 1 394.040 759.308" />
+      <path d="M 264.692 629.960 A 274.000 274.000 0 0 1 629.960 264.692" />
+    </g>
+    <circle id="luminous-core" cx="512.0" cy="512.0" r="136" fill="#ffffff" />
+  </g>
+</svg>

@@ -1,67 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000">
-  <title>LumaSync</title>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>LumaSync (Light)</title>
   <defs>
-    <linearGradient id="plate" x1=".18" y1="0" x2=".64" y2=".99">
-      <stop stop-color="#173254"/>
-      <stop offset=".49" stop-color="#101c36"/>
-      <stop offset="1" stop-color="#080e20"/>
-    </linearGradient>
-    <radialGradient id="sky" cx=".16" cy=".28" r=".69">
-      <stop stop-color="#0afce8" stop-opacity=".2"/>
-      <stop offset="1" stop-color="#0afce8" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="blue" cx=".75" cy=".87" r=".64">
-      <stop stop-color="#1277ff" stop-opacity=".26"/>
-      <stop offset="1" stop-color="#1277ff" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="rim" x1=".12" y1="0" x2=".74" y2="1">
-      <stop stop-color="#e9ffff" stop-opacity=".66"/>
-      <stop offset=".44" stop-color="#ffffff" stop-opacity=".13"/>
-      <stop offset=".8" stop-color="#ffffff" stop-opacity=".18"/>
-      <stop offset="1" stop-color="#42bfff" stop-opacity=".68"/>
-    </linearGradient>
-    <linearGradient id="rise" gradientUnits="userSpaceOnUse" x1="664" y1="165" x2="261" y2="599">
-      <stop stop-color="#b7fff2"/>
-      <stop offset=".48" stop-color="#36f8d3"/>
-      <stop offset="1" stop-color="#07bade"/>
-    </linearGradient>
-    <linearGradient id="fall" gradientUnits="userSpaceOnUse" x1="727" y1="391" x2="367" y2="845">
-      <stop stop-color="#75fff7"/>
-      <stop offset=".48" stop-color="#20c4ff"/>
-      <stop offset="1" stop-color="#377bff"/>
-    </linearGradient>
-    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="510" y1="421" x2="527" y2="612">
-      <stop stop-color="#ffffff"/>
-      <stop offset=".47" stop-color="#dbffff"/>
-      <stop offset="1" stop-color="#75fff7"/>
-    </linearGradient>
-    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="344" y1="490" x2="520" y2="206">
-      <stop stop-color="#0a4972" stop-opacity=".57"/>
-      <stop offset=".55" stop-color="#112653" stop-opacity=".07"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity=".1"/>
-    </linearGradient>
-    <linearGradient id="return" gradientUnits="userSpaceOnUse" x1="656" y1="510" x2="480" y2="794">
-      <stop stop-color="#12215a" stop-opacity=".47"/>
-      <stop offset=".55" stop-color="#0a164e" stop-opacity=".09"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity=".08"/>
-    </linearGradient>
-    <clipPath id="mask">
-      <path d="M319 0H681C794 0 849 13 894 44Q932 68 956 106C987 151 1000 206 1000 319V681C1000 794 987 849 956 894Q932 932 894 956C849 987 794 1000 681 1000H319C206 1000 151 987 106 956Q68 932 44 894C13 849 0 794 0 681V319C0 206 13 151 44 106Q68 68 106 44C151 13 206 0 319 0Z"/>
+    <clipPath id="squircleClip">
+      <path d="M 347.478 2.000 L 676.522 2.000 C 776.001 2.000, 825.740 2.000, 879.282 18.930 C 937.742 40.208, 983.792 86.258, 1005.070 144.718 C 1022.000 198.260, 1022.000 247.999, 1022.000 347.478 L 1022.000 676.522 C 1022.000 776.001, 1022.000 825.740, 1005.070 879.282 C 983.792 937.742, 937.742 983.792, 879.282 1005.070 C 825.740 1022.000, 776.001 1022.000, 676.522 1022.000 L 347.478 1022.000 C 247.999 1022.000, 198.260 1022.000, 144.718 1005.070 C 86.258 983.792, 40.208 937.742, 18.930 879.282 C 2.000 825.740, 2.000 776.001, 2.000 676.522 L 2.000 347.478 C 2.000 247.999, 2.000 198.260, 18.930 144.718 C 40.208 86.258, 86.258 40.208, 144.718 18.930 C 198.260 2.000, 247.999 2.000, 347.478 2.000 Z"/>
     </clipPath>
+    <linearGradient id="bgGrad" x1="512" y1="2" x2="512" y2="1022" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="48%" stop-color="#F8F9FB"/>
+      <stop offset="100%" stop-color="#ECEEF3"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="512" y1="2" x2="512" y2="1022" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="rgba(255,255,255,1.0)"/>
+      <stop offset="42%" stop-color="rgba(255,255,255,0)"/>
+      <stop offset="100%" stop-color="rgba(15,23,42,0.09)"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="512" y1="202" x2="512" y2="822" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#25282E"/>
+      <stop offset="100%" stop-color="#14161A"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="512" y1="202" x2="512" y2="822" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B74DE"/>
+      <stop offset="100%" stop-color="#1851B0"/>
+    </linearGradient>
+    <filter id="subtleDepth" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="rgba(15,23,42,0.09)" flood-opacity="1"/>
+    </filter>
   </defs>
-  <g id="tile" clip-path="url(#mask)">
-    <rect width="1000" height="1000" fill="url(#plate)"/>
-    <rect width="1000" height="1000" fill="url(#sky)"/>
-    <rect width="1000" height="1000" fill="url(#blue)"/>
-    <path d="M319 0H681C794 0 849 13 894 44Q932 68 956 106C987 151 1000 206 1000 319V681C1000 794 987 849 956 894Q932 932 894 956C849 987 794 1000 681 1000H319C206 1000 151 987 106 956Q68 932 44 894C13 849 0 794 0 681V319C0 206 13 151 44 106Q68 68 106 44C151 13 206 0 319 0Z" fill="none" stroke="url(#rim)" stroke-width="14"/>
+
+  <g id="tile" clip-path="url(#squircleClip)">
+    <path d="M 347.478 2.000 L 676.522 2.000 C 776.001 2.000, 825.740 2.000, 879.282 18.930 C 937.742 40.208, 983.792 86.258, 1005.070 144.718 C 1022.000 198.260, 1022.000 247.999, 1022.000 347.478 L 1022.000 676.522 C 1022.000 776.001, 1022.000 825.740, 1005.070 879.282 C 983.792 937.742, 937.742 983.792, 879.282 1005.070 C 825.740 1022.000, 776.001 1022.000, 676.522 1022.000 L 347.478 1022.000 C 247.999 1022.000, 198.260 1022.000, 144.718 1005.070 C 86.258 983.792, 40.208 937.742, 18.930 879.282 C 2.000 825.740, 2.000 776.001, 2.000 676.522 L 2.000 347.478 C 2.000 247.999, 2.000 198.260, 18.930 144.718 C 40.208 86.258, 86.258 40.208, 144.718 18.930 C 198.260 2.000, 247.999 2.000, 347.478 2.000 Z" fill="url(#bgGrad)"/>
+
+    <g id="symbol" filter="url(#subtleDepth)">
+      <g id="optical-ring" fill="none" stroke="url(#ringGrad)" stroke-width="72.0" stroke-linecap="round">
+        <path d="M 759.308 394.040 A 274.000 274.000 0 0 1 394.040 759.308"/>
+        <path d="M 264.692 629.960 A 274.000 274.000 0 0 1 629.960 264.692"/>
+      </g>
+      <circle id="luminous-core" cx="512.0" cy="512.0" r="136" fill="url(#accentGrad)"/>
+    </g>
+    <path d="M 346.685 3.500 L 677.315 3.500 C 776.133 3.500, 825.543 3.500, 878.730 20.318 C 936.801 41.454, 982.546 87.199, 1003.682 145.270 C 1020.500 198.457, 1020.500 247.867, 1020.500 346.685 L 1020.500 677.315 C 1020.500 776.133, 1020.500 825.543, 1003.682 878.730 C 982.546 936.801, 936.801 982.546, 878.730 1003.682 C 825.543 1020.500, 776.133 1020.500, 677.315 1020.500 L 346.685 1020.500 C 247.867 1020.500, 198.457 1020.500, 145.270 1003.682 C 87.199 982.546, 41.454 936.801, 20.318 878.730 C 3.500 825.543, 3.500 776.133, 3.500 677.315 L 3.500 346.685 C 3.500 247.867, 3.500 198.457, 20.318 145.270 C 41.454 87.199, 87.199 41.454, 145.270 20.318 C 198.457 3.500, 247.867 3.500, 346.685 3.500 Z" fill="none" stroke="url(#rimGrad)" stroke-width="3"/>
   </g>
-  <g id="glyph">
-    <path fill="url(#rise)" d="M807 184Q827 184 813 198L679 332Q667 344 650 344H440C359 344 313 423 355 482Q363 493 353 503L254 602Q244 612 234 601C115 456 194 184 440 184Z"/>
-    <path fill="url(#fall)" d="M193 816Q173 816 187 802L321 668Q333 656 350 656H560C641 656 687 577 645 518Q637 507 647 497L746 398Q756 388 766 399C885 544 806 816 560 816Z"/>
-    <path fill="url(#light)" d="M491 406Q500 381 509 406C525 453 547 475 594 491Q619 500 594 509C547 525 525 547 509 594Q500 619 491 594C475 547 453 525 406 509Q381 500 406 491C453 475 475 453 491 406Z"/>
-  </g>
-  <g id="facets">
-    <path fill="url(#fold)" d="M807 184Q827 184 813 198L679 332Q667 344 650 344H440C359 344 313 423 355 482C254 386 321 184 510 184Z"/>
-    <path fill="url(#return)" d="M193 816Q173 816 187 802L321 668Q333 656 350 656H560C641 656 687 577 645 518C746 614 679 816 490 816Z"/>
-  </g>
+  <path id="outer-rim" d="M 347.478 2.000 L 676.522 2.000 C 776.001 2.000, 825.740 2.000, 879.282 18.930 C 937.742 40.208, 983.792 86.258, 1005.070 144.718 C 1022.000 198.260, 1022.000 247.999, 1022.000 347.478 L 1022.000 676.522 C 1022.000 776.001, 1022.000 825.740, 1005.070 879.282 C 983.792 937.742, 937.742 983.792, 879.282 1005.070 C 825.740 1022.000, 776.001 1022.000, 676.522 1022.000 L 347.478 1022.000 C 247.999 1022.000, 198.260 1022.000, 144.718 1005.070 C 86.258 983.792, 40.208 937.742, 18.930 879.282 C 2.000 825.740, 2.000 776.001, 2.000 676.522 L 2.000 347.478 C 2.000 247.999, 2.000 198.260, 18.930 144.718 C 40.208 86.258, 86.258 40.208, 144.718 18.930 C 198.260 2.000, 247.999 2.000, 347.478 2.000 Z" fill="none" stroke="rgba(15,23,42,0.10)" stroke-width="1.5"/>
 </svg>

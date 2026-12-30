@@ -93,7 +93,8 @@ public final class BluetoothService extends Service {
                 String url = req.getUrl().toString();
                 if (url.startsWith(ORIGIN)) {
                     String file = url.substring(ORIGIN.length());
-                    boolean artwork = file.equals("lumasync.svg") || file.equals("fixtures.svg");
+                    boolean artwork = file.equals("lumasync.svg") || file.equals("lumasync-dark.svg")
+                            || file.equals("lumasync-mono.svg") || file.equals("fixtures.svg");
                     if (artwork || file.matches("[a-z]+\\.(html|js|css)")) {
                         String type = artwork ? "image/svg+xml" : file.endsWith(".js") ? "application/javascript" :
                             file.endsWith(".css") ? "text/css" : "text/html";

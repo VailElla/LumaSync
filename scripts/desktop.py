@@ -22,9 +22,11 @@ for path in ["LICENSE","NOTICE","LEGAL.md"]:
 def windows_resource():
     artwork = out / "LumaSync.ico"
     icon.windows(artwork)
-    (out / "LumaSync.rc").write_text('1 ICON "LumaSync.ico"\n', encoding="ascii")
+    dark = out / "LumaSync-dark.ico"
+    icon.windows(dark, "dark")
+    (out / "LumaSync.rc").write_text('1 ICON "LumaSync.ico"\n2 ICON "LumaSync-dark.ico"\n', encoding="ascii")
     # A changed filename tells Cargo to relink an otherwise unchanged executable.
-    key = hashlib.sha256(artwork.read_bytes()).hexdigest()[:12]
+    key = hashlib.sha256(artwork.read_bytes() + dark.read_bytes()).hexdigest()[:12]
     if sys.platform == "win32":
         compiler = shutil.which("rc.exe")
         if not compiler:
