@@ -37,7 +37,7 @@ def verify(exe):
             data = json.loads(result.stdout)
             assert data["ok"] == (not fail), (args, data)
             return data.get("result")
-        assert call("version") == "0.1.5"
+        assert call("version") == "0.1.6"
         assert call("devices") == []
         assert call("mock", "devices")[0]["id"] == "mock"
         assert call("panel", "decode", "F0BE080102010A01282B048B")["cct"] == 43

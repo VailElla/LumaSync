@@ -8,7 +8,7 @@
 
 持續燈控制應用程式，適用於 **Windows · Android · iOS · macOS**
 
-**0.1.5** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.6** · [下載最新版本](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 安裝
 

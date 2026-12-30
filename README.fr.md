@@ -8,7 +8,7 @@
 
 Pilotage de l’éclairage continu pour **Windows · Android · iOS · macOS**
 
-**0.1.5** · [Télécharger la dernière version](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.6** · [Télécharger la dernière version](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 

@@ -59,7 +59,7 @@ if target=="windows":
         assets.env["RUSTFLAGS"] += " -Clink-arg=-static"
     build(triple,"LumaSync.exe")
     (out/"START.txt").write_text(
-        "LumaSync 0.1.5\nExtract the ZIP and run LumaSync.exe. Leave its terminal open while using the UI.\n"
+        "LumaSync 0.1.6\nExtract the ZIP and run LumaSync.exe. Leave its terminal open while using the UI.\n"
         "Choose Pair at power-on for direct control with a Bluetooth LE adapter. Enable the relay in Settings to forward commands from a nearby Apple device.\n"
         "For a handheld controller use a recent browser with Web Bluetooth support.\n"
         "The app starts disconnected. Choose Devices to find your lighting controller. Close the terminal or use Ctrl+C to stop the local server.\n"

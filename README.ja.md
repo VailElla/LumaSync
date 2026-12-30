@@ -8,7 +8,7 @@
 
 定常光ライト制御アプリ · **Windows · Android · iOS · macOS**
 
-**0.1.5** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.6** · [最新版をダウンロード](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## インストール
 
