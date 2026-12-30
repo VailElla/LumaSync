@@ -24,5 +24,16 @@ This repository follows a strict **specification-and-implementation separation**
 
 - **Current phase**: Four-platform implementation authorized. Follow docs/architecture/CROSS-PLATFORM.md and the clean-room specifications. Record gaps before implementing ambiguous wire behavior.
 - **Platform baseline**: Use a shared Rust protocol and domain core for all four clients and both desktop CLIs. Keep the Swift reference packages and all core contracts testable without hardware on macOS and Linux. Review Cargo dependencies and transitive licenses before adoption.
-- **macOS verification**: Run macOS checks only on the local Mac. Do not add GitHub-hosted macOS runners. Keep the Linux (including Swift), Windows and Android checks in GitHub Actions. From the repository root, run `swift test`, `bash scripts/apple.sh`, then `python3 tests/cli.py .build/darwin/lumasync`. See [Apple verification](docs/architecture/CROSS-PLATFORM.md#apple) for prerequisites and the isolated iOS simulator check. No physical phone is needed.
+- **Visual design**: LumaSync and LumaFlash share one visual system.
+- **macOS verification**: Build and test macOS only on the local Mac. Do not add GitHub-hosted macOS runners. Keep the Linux (including Swift), Windows and Android checks in GitHub Actions. From the repository root, run `swift test`, `bash scripts/apple.sh`, then `python3 tests/cli.py .build/darwin/lumasync`. See [Apple verification](docs/architecture/CROSS-PLATFORM.md#apple) for prerequisites and the isolated iOS simulator check.
+- **Phone testing**: Simulate functionality and layouts across screen sizes. Never install, update or test the app on a user's phone without their explicit permission.
 - **Safety by default**: Preserve documented conservative defaults (`LOW` and overdrive OFF at initial/factory reset, standard exposure protocol default for new configs, per-receiver independent clamping, explicit confirmation on destructive preset overwrites/deletes).
+
+## 4. Delivery
+
+Unless the user specifies a different scope for this round, every source update requires the following steps. A merge, source sync or local build alone is incomplete. Report any gaps and follow through.
+
+1. Bump the version and build number. Obtain independent review and pass verification before publishing a stable release. Download and verify the public package and check that the user update channel offers and retrieves it.
+2. Update the installed app in the system Applications folder on the user's Mac, preserving data and settings. Launch it from there. Report the release link, download and update checks, running executable path, version, build number and evidence that the changed features work.
+3. After successful verification, remove this project's old app copies, rollback backups, stale updates, installers, unused archives and temporary builds, including leftovers from earlier rounds. Keep no separate backups. Preserve runtime files, user data, settings, unrelated files and GitHub release history.
+4. Keep source history on GitHub. Before removing old source copies, archives, backups or duplicate clones, verify that the commits were pushed and are recoverable from the remote main branch, a retained branch or a tag. After delivery, remove only finished temporary worktrees with no unique work under the same conditions. Preserve the current checkout, Git metadata and all uncommitted, unpushed or active work.
