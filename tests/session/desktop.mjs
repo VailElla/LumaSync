@@ -166,6 +166,31 @@ async function fixture(t, { firstReservationAge = 0 } = {}) {
   return { cli, status, open, until, packets, pause, polls, revoked, dropped };
 }
 
+test("desktop appearance selects the matching manifest, tab and Windows resource", async (t) => {
+  const f = await fixture(t);
+  const { page, click } = await f.open();
+  await click("settings");
+  for (const [mode, scheme] of [
+    ["dark", "dark"],
+    ["light", "light"],
+    ["auto", "light"],
+  ]) {
+    const change = page.waitForResponse((reply) =>
+      reply.url().endsWith("/appearance") && reply.request().postData() === mode);
+    await page.locator(`[data-mode="${mode}"]`).click();
+    assert.equal((await change).status(), 200);
+    const manifest = await page.locator('link[rel="manifest"]').getAttribute("href");
+    assert.equal(manifest, scheme + ".webmanifest");
+    const response = await page.request.get(new URL(manifest, page.url()).href);
+    const { icons } = await response.json();
+    const file = scheme === "dark" ? "lumasync-dark.svg" : "lumasync.svg";
+    assert.equal(icons[0].src, file);
+    assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), file);
+    assert.equal(icons[1].purpose, "monochrome");
+    assert.equal(icons[1].src, "lumasync-mask.svg");
+  }
+});
+
 test("queued power-off belongs to exactly one sharing session, even with a delayed poll and immediate re-share", async (t) => {
   const f = await fixture(t);
   const ui = await f.open();

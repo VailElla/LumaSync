@@ -10,14 +10,15 @@ import urllib.request
 def verify_windows_icon(exe):
     # Ask the same Windows shell API that provides the large and small Explorer icons.
     from ctypes import byref, c_void_p, c_wchar_p, windll
-    large, small = c_void_p(), c_void_p()
-    count = windll.shell32.ExtractIconExW(c_wchar_p(exe), 0, byref(large), byref(small), 1)
-    try:
-        assert count > 0 and large.value and small.value, "Missing Windows application icon"
-    finally:
-        for handle in (large, small):
-            if handle.value:
-                windll.user32.DestroyIcon(handle)
+    for index in (0, 1):
+        large, small = c_void_p(), c_void_p()
+        count = windll.shell32.ExtractIconExW(c_wchar_p(exe), index, byref(large), byref(small), 1)
+        try:
+            assert count > 0 and large.value and small.value, "Missing Windows application icon"
+        finally:
+            for handle in (large, small):
+                if handle.value:
+                    windll.user32.DestroyIcon(handle)
 
 
 def verify(exe):
@@ -149,11 +150,26 @@ def verify(exe):
             for page in ["", "client.js", "appearance.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.status == 200 and len(resp.read()) > 300, page
-            for page in ["lumasync.svg", "favicon.ico", "fixtures.svg"]:
+            for page in ["lumasync.svg", "lumasync-dark.svg", "lumasync-mono.svg", "lumasync-mask.svg", "favicon.ico", "fixtures.svg"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.headers.get_content_type() == "image/svg+xml"
                     assert resp.read() == (pathlib.Path(__file__).resolve().parents[1] / "App/web" /
                                            ("lumasync.svg" if page == "favicon.ico" else page)).read_bytes()
+            for scheme, suffix in [("light", ""), ("dark", "-dark")]:
+                with opener.open(url + scheme + ".webmanifest", timeout=4) as resp:
+                    assert resp.headers.get_content_type() == "application/manifest+json"
+                    manifest = json.load(resp)
+                    assert manifest["id"] == manifest["start_url"] == "/"
+                    assert [item["src"] for item in manifest["icons"]] == [
+                        f"lumasync{suffix}.svg", "lumasync-mask.svg"]
+            for index, mode in enumerate(["auto", "light", "dark", "invalid"]):
+                request = urllib.request.Request(url + "appearance", mode.encode(),
+                    {"Origin": url.rstrip("/"), "X-LumaSync": "1"})
+                with opener.open(request, timeout=4) as resp:
+                    result = json.load(resp)
+                    assert result["ok"] == (mode != "invalid")
+                    if result["ok"]:
+                        assert result["result"] == index
             def ui(**body):
                 req = urllib.request.Request(url+"session",json.dumps(body).encode(),
                     {"Origin":url.rstrip("/"),"X-LumaSync":"1","Content-Type":"application/json"})

@@ -40,6 +40,13 @@ async function studio(t, locale = "en-US") {
       await page.locator('meta[name="theme-color"]').getAttribute("content"),
       scheme === "light" ? "#f4f7fb" : "#0d1320",
     );
+    const artwork = scheme === "dark" ? "lumasync-dark.svg" : "lumasync.svg";
+    await page.waitForFunction((name) => {
+      const brand = document.querySelector(".brand img");
+      return brand.src.endsWith("/" + name) && brand.complete && brand.naturalWidth &&
+        brand.src === document.querySelector('link[rel="icon"]').href &&
+        getComputedStyle(document.querySelector(".eyebrow"), "::before").backgroundImage.includes(name);
+    }, artwork);
     const active = page.locator(".appearance .active[aria-pressed=true]");
     if (await page.locator(".appearance").count())
       assert.equal(await active.getAttribute("data-mode"), appearance);

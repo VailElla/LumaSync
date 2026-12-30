@@ -26,6 +26,7 @@ cp "$out/THIRD-PARTY.txt" "$app/Contents/Resources/"
 test -s "$app/Contents/Resources/AppIcon.icns"
 ios="$out/device/Build/Products/Release-iphoneos/LumaSync.app"
 test -s "$ios/Assets.car"
+python3 tests/artwork.py --catalogs "$app/Contents/Resources/Assets.car" "$ios/Assets.car"
 test "$(plutil -extract UIBackgroundModes.0 raw "$ios/Info.plist")" = bluetooth-central
 test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$ios/Info.plist")" = AppIcon
 # Xcode 27 lipo accepts one architecture per verification.

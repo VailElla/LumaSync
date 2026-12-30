@@ -20,3 +20,17 @@ sed -n '/E: service /,/E: activity /p' "$work/manifest" > "$work/service"
 grep -Fq '".BluetoothService"' "$work/service"
 grep -Eq 'android:exported.*\)0x0$' "$work/service"
 grep -Eq 'android:foregroundServiceType.*\)0x10$' "$work/service"
+
+# Verify the packaged launcher layers, including the themed API 33 mask.
+for api in 26 33; do
+    "$bt/aapt" dump xmltree .build/android/unsigned.apk "res/mipmap-anydpi-v$api/ic_launcher.xml" > "$work/icon"
+    grep -Fq 'E: foreground' "$work/icon"
+    grep -Fq 'E: background' "$work/icon"
+    if [[ $api == 33 ]]; then
+        grep -Fq 'E: monochrome' "$work/icon"
+    fi
+done
+"$bt/aapt2" dump resources .build/android/unsigned.apk > "$work/resources"
+for layer in mark mark_background; do
+    grep -Eq "res/drawable-night(-v8)?/$layer\.xml" "$work/resources"
+done

@@ -1,4 +1,4 @@
-<p align="center"><img src="App/web/lumasync.svg" width="96" height="96" alt=""></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="App/web/lumasync-dark.svg"><img src="App/web/lumasync.svg" width="96" height="96" alt=""></picture></p>
 <h1 align="center">LumaSync</h1>
 
 <p align="center">

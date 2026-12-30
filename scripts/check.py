@@ -8,13 +8,14 @@ from xml.etree import ElementTree as ET
 import icon
 
 icon.check_android()
-artwork = {"App/web/lumasync.svg", "App/web/fixtures.svg"}
+manifests = {"App/web/light.webmanifest", "App/web/dark.webmanifest"}
+artwork = {"App/web/fixtures.svg", "App/web/lumasync-mask.svg"} | {"App/web/" + name for name in icon.MASTERS.values()}
 
-# Only these reviewed, metadata-free simulator and desktop contact sheets
+# Only these reviewed, metadata-free icon and browser contact sheets
 # may be published as binary files.
 reviewed_sheets = {
-    "docs/visual-review.png": "6bec858745bb0d030f9838c6d72c4df1fe5f9838df7a107ff8eba7fd9581e912",
-    "docs/appearance-review.png": "2ff84fbbeb71219c012aa7ff6ba04a7827163d351aa9bd77b59cbb74fc5db627",
+    "docs/visual-review.png": "971345f26272cd0e8b0d5123c9c2b23990f400ad738a5c0c0d5c0b05f0ec3fef",
+    "docs/appearance-review.png": "5fa96b4c6b5f8af13e892b1b44deb72684bb08cdf595722d885d752f7ce0d345",
 }
 
 files = subprocess.check_output(["git", "ls-files", "-z"]).decode().strip("\0").split("\0")
@@ -23,7 +24,7 @@ for name in files:
     if name in reviewed_sheets:
         assert hashlib.sha256(path.read_bytes()).hexdigest() == reviewed_sheets[name], name
         continue
-    assert name in artwork or name == "scripts/requirements-icons.txt" or path.suffix in {".swift", ".h", ".md", ".yml", ".py", ".js", ".css", ".html", ".cs",
+    assert name in artwork or name in manifests or name == "scripts/requirements-icons.txt" or path.suffix in {".swift", ".h", ".md", ".yml", ".py", ".js", ".css", ".html", ".cs",
                            ".csproj", ".sh", ".xml", ".java", ".plist", ".mjs", ".rs", ".toml", ".lock", ".pbxproj", ".xcscheme", ".entitlements", ".xcconfig"} or path.name in {
                                ".gitignore", ".gitkeep", "NOTICE", "LICENSE"}, name
     body = path.read_text(encoding="utf-8")
@@ -31,7 +32,7 @@ for name in files:
         for element in ET.fromstring(body).iter():
             assert element.tag.split("}")[-1] in {
                 "svg", "title", "defs", "linearGradient", "radialGradient", "stop", "clipPath",
-                "path", "g", "ellipse", "rect", "use",
+                "path", "g", "circle", "filter", "feDropShadow", "ellipse", "rect", "use",
             }, element.tag
             for key, value in element.attrib.items():
                 assert not key.lower().startswith("on")
