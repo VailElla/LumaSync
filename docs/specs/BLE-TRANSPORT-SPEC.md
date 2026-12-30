@@ -55,7 +55,7 @@ The [independent controller observations](PANEL-LINK.md#hardware-evidence) used 
 | On, 5%, 4600 K | `F0 B1 06 40 0A 01 05 2E 01 32` | `92` |
 | On, 5%, 6500 K | `F0 B1 06 40 0A 01 05 41 01 70` | `D0` |
 
-Both B1 writes received `F0 B1`. The lamp did not visibly change. For this bridge the documented group codes are 00–0F and 50 (all). FF is unbound. Never expand an unknown group to all groups. The continuous-light scale uses 0–100 percent and 18–100 in hundreds of kelvin. The two samples establish only mask 40, group 0A, power 01, dim 05, CCT 2E/41 and mode 01 (hex). They cannot establish every controller's valid ranges. Preserve all six bytes independently in raw decoding, including unknown power, mask and mode values. Do not derive them from studio radio or exposure settings.
+Both B1 writes received `F0 B1`. The lamp did not visibly change. The two samples establish only mask 40, group 0A, power 01, dim 05, CCT 2E/41 and mode 01 (hex). The documented controller uses percent and hundreds of kelvin. The [panel input ranges](PANEL-LINK.md#panel-input-v1) do not establish the full B1 output ranges. Other group codes, including the meanings of 50 and FF, need independent confirmation under [issue #2](https://github.com/VailElla/LumaSync/issues/2). Never expand an unknown group to all groups. Preserve all six bytes independently in raw decoding, including unknown power, mask and mode values. Do not derive them from studio radio or exposure settings.
 
 ### Synthetic framing fixtures
 

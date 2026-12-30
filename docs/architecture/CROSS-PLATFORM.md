@@ -27,7 +27,7 @@ Under **Settings → Appearance**, choose **Auto**, **Light** or **Dark**. Auto 
 
 The display preference is separate from the shared studio, scene files and hardware state. Windows stores it in the browser profile at the fixed loopback origin. Apple uses app preferences and applies the override to each window. Android keeps it in private preferences and passes night-mode changes to the retained WebView. Returning to Auto releases the override. The page updates its palette and browser colors in place, keeping open menus, drafts and pending confirmations intact. The discovery illustration keeps its dark stage in either palette.
 
-For local review, switch the system appearance with a language menu and then a scene confirmation open. Verify that the selection, typed name and pending decision survive. Pin each manual setting, switch the system to its opposite and relaunch. Return to Auto and repeat the live change. Use only simulated radio input for connected screens.
+For local review, switch the system appearance with a language menu and then a scene confirmation open. Verify that the selection, typed name and pending decision survive. Pin each manual setting, switch the system to its opposite and relaunch. Return to Auto without changing the system again. Check that both the window and the page immediately take the opposite appearance, then repeat the live change. Use only simulated radio input for connected screens.
 
 ## Transport coverage
 

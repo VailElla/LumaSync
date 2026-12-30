@@ -26,7 +26,6 @@ enum Entry {
 
 struct StudioApp: App {
   @AppStorage("appearance") private var appearance = "auto"
-  #if os(iOS)
   private var scheme: ColorScheme? {
     switch appearance {
     case "light": return .light
@@ -35,6 +34,9 @@ struct StudioApp: App {
     }
   }
 
+  #if os(macOS)
+  @State private var systemScheme: ColorScheme?
+  #else
   @UIApplicationDelegateAdaptor(BluetoothAppDelegate.self) var appDelegate
   #endif
   var body: some Scene {
@@ -46,6 +48,12 @@ struct StudioApp: App {
         .ignoresSafeArea(.container)
         #endif
         #if os(macOS)
+        // SwiftUI can keep the WebView host pinned after clearing a window override.
+        // Listen above the window so Auto also works after a manual-mode relaunch.
+        .preferredColorScheme(scheme ?? systemScheme)
+        .onReceive(NSApp.publisher(for: \.effectiveAppearance)) { current in
+          systemScheme = current.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+        }
         .frame(minWidth: 600, minHeight: 500)
         #endif
     }
@@ -86,24 +94,10 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     guard let value, value == "dark" || value == "light" else { return "auto" }
     return value
   }
-  #if os(macOS)
-  // Clearing the SwiftUI preference can leave an existing window pinned.
-  // Nil on the window restores live inheritance from the application.
-  private func updateWindowAppearance() {
-    switch appearance {
-    case "dark": view?.window?.appearance = NSAppearance(named: .darkAqua)
-    case "light": view?.window?.appearance = NSAppearance(named: .aqua)
-    default: view?.window?.appearance = nil
-    }
-  }
-  #endif
   func updateAppearance(_ value: String) {
     let mode = Self.mode(value)
     guard mode != appearance else { return }
     appearance = mode
-    #if os(macOS)
-    updateWindowAppearance()
-    #endif
     view?.evaluateJavaScript("window.applyAppearance?.('\(mode)')")
   }
   #if os(macOS)
@@ -245,9 +239,6 @@ final class Controller: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
   #endif
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    #if os(macOS)
-    updateWindowAppearance()
-    #endif
     webView.evaluateJavaScript("window.applyAppearance?.('\(appearance)')")
     #if os(iOS)
     runSelfTest(webView)
