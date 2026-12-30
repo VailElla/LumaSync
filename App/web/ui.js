@@ -2257,7 +2257,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       card(
         title(t("About & legal", "关于与法律")) +
           note(
-            "LumaSync 0.1.4 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
+            "LumaSync 0.1.5 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
           ) +
           note(
             t(

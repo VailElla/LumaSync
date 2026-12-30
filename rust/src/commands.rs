@@ -4,7 +4,7 @@ use lumasync::{domain::*, from, value, wire::*, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-pub const HELP: &str = r#"LumaSync 0.1.4  --json  --state FILE  --scope include|exclude
+pub const HELP: &str = r#"LumaSync 0.1.5  --json  --state FILE  --scope include|exclude
 version | status | devices | gui | serve
 settings [low=on overdrive=off ttl=standard modeling=on continuous=on third=off standardOnly=off active=6 radioID=1 channel=1]
 group A [enabled=on mode=M manual=40 fec=-4 lamp=on]

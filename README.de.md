@@ -8,7 +8,7 @@
 
 Dauerlichtsteuerung für **Windows · Android · iOS · macOS**
 
-**0.1.4** · [Neueste Version herunterladen](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.5** · [Neueste Version herunterladen](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Installation
 

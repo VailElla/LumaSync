@@ -8,7 +8,7 @@
 
 지속광 조명 제어 앱 · **Windows · Android · iOS · macOS**
 
-**0.1.4** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.5** · [최신 버전 다운로드](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## 설치
 
