@@ -9,12 +9,17 @@ import { once } from "node:events";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 const { chromium } = createRequire(import.meta.url)("playwright-core");
+const root = resolve(import.meta.dirname, "../..");
+// Match verify.sh even when an unrelated cargo build left target/debug populated.
 const exe =
   process.env.LUMA_TEST_EXE ||
   resolve(
-    "rust/target/debug/lumasync" + (process.platform === "win32" ? ".exe" : ""),
+    root, "rust/target",
+    execFileSync("rustc", ["--print", "host-tuple"], { cwd: root, encoding: "utf8" }).trim(),
+    "debug", process.platform === "win32" ? "lumasync.exe" : "lumasync",
   );
 let browser;
 before(async () => {
@@ -25,34 +30,44 @@ after(async () => browser?.close());
 async function fixture(t, { firstReservationAge = 0 } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "lumasync-test-"));
   const args = ["--json", "--state", join(folder, "test.json")];
-  const server = spawn(exe, [...args, "serve"]);
-  const exit = once(server, "exit");
-  const context = await browser.newContext({ locale: "en-US" });
+  const server = spawn(exe, [...args, "serve"], { stdio: ["ignore", "pipe", "inherit"] });
+  const exit = once(server, "close");
+  const lines = createInterface({ input: server.stdout });
   const errors = [],
     packets = [],
     revoked = [],
     dropped = [],
     polls = [];
-  let paused;
+  let paused, context;
   t.after(async () => {
-    paused?.resume();
-    await context.unrouteAll({ behavior: "wait" });
-    await context.close();
-    server.kill();
-    await exit;
-    await rm(folder, { recursive: true, force: true });
+    try {
+      paused?.resume();
+      await context?.unrouteAll({ behavior: "wait" });
+      await context?.close();
+    } finally {
+      lines.close();
+      server.kill();
+      try {
+        await exit;
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    }
     assert.deepEqual(errors, []);
   });
+  // Pipe chunks can split the JSON startup record at any byte.
   const url = await Promise.race([
-    once(server.stdout, "data").then(
-      ([s]) => JSON.parse(s.toString()).result.url,
+    once(lines, "line", { signal: AbortSignal.timeout(10000) }).then(
+      ([line]) => JSON.parse(line).result.url,
     ),
     exit.then(() => {
       throw Error("session server unavailable");
     }),
   ]);
+  assert.equal(url, "http://127.0.0.1:43167/");
+  context = await browser.newContext({ locale: "en-US" });
   const cli = (...cmd) =>
-    JSON.parse(execFileSync(exe, [...args, ...cmd], { encoding: "utf8" }))
+    JSON.parse(execFileSync(exe, [...args, ...cmd], { encoding: "utf8", timeout: 10000 }))
       .result;
   const status = () => cli("bridge", "status");
   const until = async (fn) => {
@@ -257,6 +272,102 @@ test("two active windows reserve different sequence bytes and do not roll them b
   assert.deepEqual(f.packets[2].slice(8, 14), [1, 5, 18, 52, 86, 1]);
 });
 
+test("forgetting a lamp in another window revokes sharing and a waiting publication", async (t) => {
+  const f = await fixture(t);
+  const a = await f.open(), b = await f.open();
+  await a.page.bringToFront();
+  await a.share();
+  await f.until(() => f.status().ready);
+  await a.click("adjust");
+  const hold = f.pause(({ waiting }) => waiting);
+  await a.click("direct-on");
+  await hold.entered;
+  await b.page.bringToFront();
+  await b.page.locator("#lamp-options > summary").click();
+  await b.click("direct-forget");
+  await b.page.locator("#confirm").click();
+  await a.page.bringToFront();
+  await a.page.locator("[data-action=direct-on]").waitFor({ state: "detached" });
+  await f.until(() => f.revoked.length && !f.status().ready);
+  hold.resume();
+  await f.until(() => f.dropped.length || f.packets.length);
+  assert.deepEqual(f.dropped, f.revoked);
+  assert.deepEqual(f.packets, []);
+  await a.click("devices");
+  assert.ok(await a.page.locator("[data-action=direct-pair]").isVisible());
+  assert.equal(await a.page.locator("#share").count(), 0);
+});
+
+test("removing a different saved group keeps the current output and its sharing session", async (t) => {
+  const f = await fixture(t);
+  const a = await f.open(), b = await f.open();
+  await a.page.bringToFront();
+  await a.share();
+  await f.until(() => f.status().ready);
+  const before = f.polls.at(-1).owner;
+  await b.page.bringToFront();
+  await b.page.locator("#lamp-options > summary").click();
+  await b.page.locator("#lamp-group").fill("2");
+  await b.page.locator("#lamp-group").press("Tab");
+  await b.page.locator("#lamp-options > summary").click();
+  await b.click("direct-forget");
+  await b.page.locator("#confirm").click();
+  await a.page.bringToFront();
+  await a.page.locator("#saved-lamp").waitFor({ state: "detached" });
+  assert.equal(await a.page.locator("#lamp-group").inputValue(), "1");
+  assert.ok(await a.page.locator("#share").isChecked());
+  assert.equal(f.polls.at(-1).owner, before);
+  await a.click("adjust");
+  await a.click("direct-off");
+  await f.until(() => f.packets.length === 1);
+  assert.deepEqual(f.packets[0].slice(13, 15), [1, 66]);
+});
+
+test("scene save and delete success wait for the matching studio response", async (t) => {
+  const f = await fixture(t);
+  const { page, click } = await f.open();
+  await click("scenes");
+  await page.locator("#scene").fill("Reading");
+  for (const [action, message] of [["save", "Scene saved"], ["delete-0", "Scene deleted"]]) {
+    const hold = f.pause(({ req }) => req?.changes?.some((c) => c.path[0] === "scenes"));
+    await click(action);
+    await page.locator("#confirm").click();
+    await hold.entered;
+    assert.ok(!(await page.locator("#toast").textContent()).includes(message));
+    hold.resume();
+    await page.locator("#toast").filter({ hasText: message }).waitFor();
+    assert.deepEqual(Object.keys(f.cli("preset", "list")), action === "save" ? ["Reading"] : []);
+  }
+});
+
+test("a conflicting scene save cannot report success or overwrite another window", async (t) => {
+  const f = await fixture(t);
+  const { page, click } = await f.open();
+  await click("scenes");
+  await page.locator("#scene").fill("Reading");
+  await click("save");
+  await page.evaluate(() => {
+    const toast = document.querySelector("#toast");
+    window.reportedSuccess = false;
+    new MutationObserver(() => {
+      if (toast.textContent.includes("Scene saved")) window.reportedSuccess = true;
+    }).observe(toast, { childList: true });
+  });
+  await page.route("**/session", async (route) => {
+    const req = route.request().postDataJSON();
+    if (req.changes?.some((c) => c.path[0] === "scenes")) {
+      const change = f.cli("preset", "save", "Other");
+      f.cli("preset", "confirm", change.token);
+    }
+    await route.fallback();
+  });
+  await page.locator("#confirm").click();
+  await page.locator("#toast").filter({ hasText: /conflict|changed elsewhere/i }).waitFor();
+  await page.locator("#panel h2").filter({ hasText: "Other" }).waitFor();
+  assert.deepEqual(Object.keys(f.cli("preset", "list")), ["Other"]);
+  assert.equal(await page.evaluate(() => reportedSuccess), false);
+});
+
 test("a delivery that expires in transit never reaches the radio", async (t) => {
   const f = await fixture(t);
   const ui = await f.open();
@@ -321,6 +432,7 @@ test("a dispatched command cannot move with its window while the radio reservati
   await f.until(() => f.status().last?.status === "dispatched");
   hold.resume();
   await f.until(() => f.status().last?.status === "advertised");
+  assert.ok(await ui.page.locator("#toast").isHidden());
   assert.deepEqual(
     f.packets.map((p) => [p[13], p[14], p[18]]),
     [[2, 67, 5]],
@@ -480,6 +592,34 @@ test("old Web Bluetooth callbacks cannot publish after reconnecting the same han
     await ui.page.locator('[data-action="follow"]').innerText(),
     "Stop following",
   );
+});
+
+test("loading a scene revokes a waiting preview and keeps explicit desktop sharing", async (t) => {
+  const f = await fixture(t);
+  const ui = await f.open();
+  await ui.share();
+  await f.until(() => f.status().ready);
+  await ui.click("scenes");
+  await ui.page.locator("#scene").fill("Reading");
+  await ui.click("save");
+  await ui.page.locator("#confirm").click();
+  await ui.page.locator("#toast").filter({ hasText: "Scene saved" }).waitFor();
+  await ui.click("lights");
+  const hold = f.pause(({ waiting }) => waiting);
+  await ui.page.locator("#l-dim").fill("80");
+  await hold.entered;
+  await ui.click("scenes");
+  await ui.click("load-0");
+  await f.until(() => f.revoked.length === 1);
+  hold.resume();
+  await f.until(() => f.dropped.length === 1);
+  assert.deepEqual(f.dropped, f.revoked);
+  assert.deepEqual(f.packets, []);
+  assert.equal(f.status().ready, true);
+  f.cli("--live", "direct", "dim", "21");
+  await f.until(() => f.status().last?.status === "advertised");
+  assert.deepEqual(f.packets.map((p) => p[18]), [21]);
+  assert.equal(await ui.page.locator("#l-dim").inputValue(), "21");
 });
 
 test("a Windows slider revokes a stale adapter wait and releases only the final zero", async (t) => {

@@ -26,6 +26,9 @@ test("the packaged WebAssembly module implements shot-local selection and TCM", 
   assert.equal(receiver.tcm("B", 80), null);
   assert.equal(receiver.receive("A", { phase: "main" }), null);
   assert.equal(receiver.receive("A", { direct: 4, phase: "main" }, true), null);
+  assert.equal(receiver.tcm("A", 80), 40);
+  receiver.receive("B", { direct: 168, fec: -8 });
+  assert.equal(receiver.tcm("B", 80), 40);
   assert.equal(Luma.effective(254, 126, false), 255);
   assert.equal(Luma.effective(4, -127, false), 0);
   assert.equal(Luma.manual(188, 80, true), 7);
@@ -54,18 +57,43 @@ test("upgrades, per-receiver bounds and preset confirmation", () => {
   assert.equal(s.groups.B.manual, 0);
   assert.equal(s.groups.B.enabled, false);
   const p = new Luma.Presets();
-  p.request("A", "save", s);
-  p.request("A", "save", s);
+  const first = p.request("A", "save", s);
+  const second = p.request("A", "save", s);
+  assert.equal(p.confirm(s, first), false);
   assert.deepEqual(s.scenes, []);
-  p.confirm(s);
+  assert.equal(p.confirm(s, second), true);
+  assert.equal(p.confirm(s, second), false);
   assert.equal(s.scenes.length, 1);
-  p.request("A", "delete", s);
+  const cancelled = p.request("A", "delete", s);
   p.cancel();
-  assert.equal(p.confirm(s), false);
+  assert.equal(p.confirm(s, cancelled), false);
   assert.equal(s.scenes.length, 1);
-  p.request("A", "delete", s);
-  p.confirm(s);
+  const deletion = p.request("A", "delete", s);
+  assert.equal(p.confirm(s, cancelled), false);
+  assert.equal(p.confirm(s, deletion), true);
   assert.deepEqual(s.scenes, []);
+});
+
+test("only the presented scene request can commit its captured snapshot", () => {
+  const s = Luma.restore({ light: { dim: 16 } });
+  const p = new Luma.Presets();
+  const initial = p.request("A", "save", s);
+  assert(p.confirm(s, initial));
+  const stale = p.request("A", "delete", s);
+  s.light.dim = 40;
+  const overwrite = p.request("A", "save", s);
+  s.light.dim = 80;
+  const unrelated = new Luma.Presets().request("A", "save", s);
+  for (const invalid of [undefined, stale, unrelated]) {
+    assert.equal(p.confirm(s, invalid), false);
+    assert.equal(s.scenes[0].light.dim, 16);
+  }
+  assert(p.confirm(s, overwrite));
+  assert.equal(s.scenes[0].light.dim, 40);
+  assert.equal(s.light.dim, 80);
+  const deletion = p.request("A", "delete", s);
+  assert.throws(() => p.request(" ", "save", s));
+  assert.equal(p.confirm(s, deletion), false);
 });
 
 test("desktop step echoes preserve pending scenes and the original light state", () => {
@@ -75,10 +103,10 @@ test("desktop step echoes preserve pending scenes and the original light state",
   assert.equal(original.steps.length, 0);
   assert.equal(edited.steps[0].on, true);
   const preset = new Luma.Presets();
-  preset.request("Studio", "save", edited);
+  const confirmation = preset.request("Studio", "save", edited);
   const echo = Luma.restore(edited);
   assert.equal(JSON.stringify(edited), JSON.stringify(echo));
-  assert(preset.confirm(echo));
+  assert(preset.confirm(echo, confirmation));
   assert.equal(echo.scenes[0].steps[0].dim, 32);
   assert.throws(() => Luma.withStep(edited, 0, { ms: 7 }));
   assert.equal(edited.steps[0].ms, 500);
@@ -287,6 +315,12 @@ test("native scan, status, trigger input and bridge output stay separate; discon
   window.lumaEvent({ type: "data", hex: "F0 B1" });
   assert.equal((await transaction).ack, true);
   await assert.rejects(output.request(frame, 10), /No controller reply/);
+  assert.equal(output.kind, "idle");
+  await output.connect({
+    kind: "ble", profile: "Bridge", scope: "include",
+    service: "fec0", write: "fec7", notify: "fec8",
+  });
+  window.lumaEvent({ type: "ready" });
   const last = output.request(frame);
   window.lumaEvent({ type: "closed" });
   await assert.rejects(last, /Disconnected/);

@@ -11,22 +11,25 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub fn intent(args: &[&str]) -> Result<Command> {
-    match args {
-        ["on"] => Ok(Command::On),
-        ["off"] => Ok(Command::Off),
-        ["dim", n] => n
-            .parse()
-            .ok()
-            .filter(|n| *n <= 100)
-            .map(Command::Dim)
-            .ok_or("Expected 0–100%".into()),
-        ["cct", k] => k
-            .parse()
-            .ok()
-            .filter(|k| (2700..=6500).contains(k))
-            .map(Command::Temperature)
-            .ok_or("Expected 2700–6500 K".into()),
-        _ => Err("Expected on, off, dim PERCENT or cct KELVIN".into()),
+    let command = match args {
+        ["on"] => Command::On,
+        ["off"] => Command::Off,
+        ["dim", n] => Command::Dim(n.parse().map_err(|_| "Expected 0–100%")?),
+        ["cct", k] => Command::Temperature(k.parse().map_err(|_| "Expected 2700–6500 K")?),
+        _ => return Err("Expected on, off, dim PERCENT or cct KELVIN".into()),
+    };
+    validate_intent(command)?;
+    Ok(command)
+}
+
+pub fn validate_intent(command: Command) -> Result<()> {
+    match command {
+        Command::On | Command::Off | Command::Dim(0..=100) | Command::Temperature(2700..=6500) => {
+            Ok(())
+        }
+        Command::Dim(_) => Err("Expected 0–100%".into()),
+        Command::Temperature(_) => Err("Expected 2700–6500 K".into()),
+        Command::Pair => Err("Pairing requires explicit local action".into()),
     }
 }
 
@@ -426,7 +429,11 @@ mod tests {
     fn local_write_revoked_while_waiting_cannot_claim_the_radio_on_reconnect() {
         use crate::session::{token, transact};
         use serde_json::json;
-        let dir = std::env::temp_dir().join(format!("lumasync-radio-{}", token()));
+        // Unit tests lack CARGO_TARGET_TMPDIR. Keep this studio beside the
+        // test binary so a read-only system temp directory is harmless.
+        let dir = std::env::current_exe()
+            .unwrap()
+            .with_file_name(format!("lumasync-radio-{}", token()));
         std::fs::create_dir(&dir).unwrap();
         let state = dir.join("studio.json");
         let reserve = || {

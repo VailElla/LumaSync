@@ -4,7 +4,7 @@ use lumasync::{domain::*, from, value, wire::*, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-pub const HELP: &str = r#"LumaSync 0.1.6  --json  --state FILE  --scope include|exclude
+pub const HELP: &str = r#"LumaSync 0.1.7  --json  --state FILE  --scope include|exclude
 version | status | devices | gui | serve
 settings [low=on overdrive=off ttl=standard modeling=on continuous=on third=off standardOnly=off active=6 radioID=1 channel=1]
 group A [enabled=on mode=M manual=40 fec=-4 lamp=on]
@@ -60,6 +60,17 @@ fn index(s: &str, total: usize) -> Result<usize> {
         .ok_or("Unknown step index".into())
 }
 
+fn load_mock_steps(mock: &mut Simulator, steps: &[Step]) -> Result<()> {
+    let mut frames = [const { String::new() }; 16];
+    for (i, step) in steps.iter().enumerate() {
+        let payload = step.b3(i)?;
+        frames[i] = hex(&payload);
+    }
+    mock.steps = frames;
+    mock.count = steps.len() as u8;
+    Ok(())
+}
+
 impl Session {
     fn exchange(&mut self, scope: Scope, cmd: u8, p: &[u8], live: bool) -> Result<Value> {
         let tx = scope.encode(cmd, p)?;
@@ -102,9 +113,14 @@ impl Session {
             ["confirm", token] => {
                 let p = self
                     .pending
-                    .take()
-                    .filter(|p| p.token == *token)
+                    .take_if(|p| p.token == *token)
                     .ok_or("No matching pending action")?;
+                if !matches!(
+                    (p.action.as_str(), &p.scene),
+                    ("save", Some(_)) | ("delete", None)
+                ) {
+                    return Err("Invalid pending preset action".into());
+                }
                 self.studio.store(&p.name, p.scene)?;
                 Ok(json!({"name":p.name,"action":p.action}))
             }
@@ -147,20 +163,16 @@ impl Session {
                 let step: Step = from(&v)?;
                 let payload = step.b3(scene.steps.len())?;
                 scene.steps.push(step);
-                self.exchange(scope, 179, &payload, live)
+                self.exchange(scope, 0xb3, &payload, live)
             }
             ["write", n] => {
                 let i = index(n, scene.steps.len())?;
                 let p = scene.steps[i].b3(i)?;
-                self.exchange(scope, 179, &p, live)
+                self.exchange(scope, 0xb3, &p, live)
             }
             ["remove", n] if !live => {
                 scene.steps.remove(index(n, scene.steps.len())?);
-                self.mock.steps = Default::default();
-                self.mock.count = scene.steps.len() as u8;
-                for (i, step) in scene.steps.iter().enumerate() {
-                    self.mock.steps[i] = hex(&step.b3(i)?);
-                }
+                load_mock_steps(&mut self.mock, &scene.steps)?;
                 value(&scene.steps)
             }
             [op @ ("play" | "pause" | "stop")] => {
@@ -173,12 +185,9 @@ impl Session {
                     _ => 0,
                 };
                 if *op == "play" && !live {
-                    self.mock.count = scene.steps.len() as u8;
-                    for (i, st) in scene.steps.iter().enumerate() {
-                        self.mock.steps[i] = hex(&st.b3(i)?);
-                    }
+                    load_mock_steps(&mut self.mock, &scene.steps)?;
                 }
-                self.exchange(scope, 180, &[n], live)
+                self.exchange(scope, 0xb4, &[n], live)
             }
             _ => Err("Unknown timeline operation".into()),
         }
@@ -321,9 +330,9 @@ impl Session {
                 light.validate()?;
                 studio.scene.light = light;
                 if is_light {
-                    self.exchange(scope, 177, &light.b1(), live)
+                    self.exchange(scope, 0xb1, &light.b1(), live)
                 } else {
-                    self.exchange(scope, 178, &light.b2(false), live)
+                    self.exchange(scope, 0xb2, &light.b2(false), live)
                 }
             }
             ["timeline", args @ ..] => self.timeline(scope, args, live),
@@ -333,13 +342,13 @@ impl Session {
                 json!([{"id":"mock","name":"Test fixture","protocol":"SerialBridgeV1","groups":&LABELS[..studio.scene.active]}]),
             ),
             ["mock", "status"] => value(&self.mock),
-            ["mock", "query"] => self.exchange(scope, 182, &[], false),
+            ["mock", "query"] => self.exchange(scope, 0xb6, &[], false),
             ["mock", "reset", "confirm"] => {
                 *self = Self::default();
                 self.snapshot()
             }
             ["bridge", "status"] => Ok(self.bridge_status()),
-            ["bridge", "query"] if live => self.exchange(scope, 182, self.query_payload(), true),
+            ["bridge", "query"] if live => self.exchange(scope, 0xb6, self.query_payload(), true),
             ["frame", "encode", cmd, rest @ ..] if rest.len() <= 1 => {
                 let cmd = parse(cmd)?;
                 if cmd.len() != 1 {
@@ -361,5 +370,39 @@ impl Session {
             ["profile", id, body] => Ok(json!({"frame":hex(&profile(id,&parse(body)?)?)})),
             _ => Err("Invalid command or arguments. See help.".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_confirmation_leaves_the_current_preset_request_intact() {
+        let mut session = Session::default();
+        let first = session.presets(&["save", "Studio"]).unwrap();
+        let second = session.presets(&["save", "Studio"]).unwrap();
+        let stale = first["token"].as_str().unwrap();
+        let current = second["token"].as_str().unwrap();
+        assert!(session.presets(&["confirm", stale]).is_err());
+        assert!(session.studio.scenes.is_empty());
+        session.presets(&["confirm", current]).unwrap();
+        assert!(session.presets(&["confirm", current]).is_err());
+        assert_eq!(session.studio.scenes.len(), 1);
+    }
+
+    #[test]
+    fn a_save_without_a_snapshot_cannot_delete_an_existing_preset() {
+        let mut session = Session::default();
+        let original = session.presets(&["save", "Studio"]).unwrap();
+        session
+            .presets(&["confirm", original["token"].as_str().unwrap()])
+            .unwrap();
+        let overwrite = session.presets(&["save", "Studio"]).unwrap();
+        session.pending.as_mut().unwrap().scene = None;
+        assert!(session
+            .presets(&["confirm", overwrite["token"].as_str().unwrap()])
+            .is_err());
+        assert_eq!(session.studio.scenes.len(), 1);
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Create and dispose of an isolated, headless simulator. Never select a personal device.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+CDPATH='' cd "$(dirname "$0")/.."
 python3 scripts/assets.py
 out="$PWD/.build/ios-test"
 mkdir -p "$out/Devices"
@@ -36,20 +36,26 @@ data=$(simulator get_app_container "$device" "$bundle" data)
 report="$data/Documents/self-test.json"
 for orientation in portrait landscape; do
   simulator launch "$device" "$bundle" --self-test "--$orientation"
-  for i in {1..60}; do
-    if [[ -f "$report" ]]; then break; fi
+  for _ in {1..60}; do
+    if [[ -s "$report" ]]; then break; fi
     sleep 1
   done
+  if [[ ! -s "$report" ]]; then
+    echo "Timed out waiting for the $orientation simulator self-test report." >&2
+    exit 1
+  fi
   simulator io "$device" screenshot "$out/simulator-$orientation.png"
   mv "$report" "$out/self-test-$orientation.json"
   python3 - "$out/self-test-$orientation.json" "$orientation" <<'CHECK'
 import json, sys
 with open(sys.argv[1]) as report:
     result = json.load(report)
-print(sys.argv[2], result)
-assert result["ok"], result
+if result.get("ok") is not True:
+    raise SystemExit(f"{sys.argv[2]} simulator self-test failed")
 width, height = result["size"]
-assert (width > height) == (sys.argv[2] == "landscape"), result["size"]
+if not (width > 0 and height > 0 and width != height and (width > height) == (sys.argv[2] == "landscape")):
+    raise SystemExit(f"Unexpected {sys.argv[2]} dimensions: {width} x {height}")
+print(sys.argv[2], width, height)
 CHECK
   simulator terminate "$device" "$bundle"
 done

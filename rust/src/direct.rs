@@ -123,6 +123,7 @@ pub fn decode_mobile(words: [u16; 9]) -> Result<Vec<u8>> {
 /// A panel event carries a full snapshot, even when only one field changed.
 /// Never apply the rest of that snapshot to an independently edited lamp.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Panel {
     pub model: u8,
     pub seq: u8,
@@ -134,13 +135,31 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub(crate) fn validated(self) -> Result<Self> {
+        if !(1..=5).contains(&self.model)
+            || self.group > 15
+            || self.dim > 100
+            || !(18..=100).contains(&self.cct)
+            || !(1..=7).contains(&self.changed)
+        {
+            return Err("Invalid panel event".into());
+        }
+        Ok(self)
+    }
+
+    /// A caller can edit a decoded snapshot. Invalid edits must not drive a lamp.
     pub fn commands(self) -> Vec<Command> {
+        self.try_commands().unwrap_or_default()
+    }
+
+    pub(crate) fn try_commands(self) -> Result<Vec<Command>> {
+        self.validated()?;
         let mut commands = Vec::with_capacity(3);
         if self.changed & 1 != 0 {
             commands.push(if self.on { Command::On } else { Command::Off });
         }
         if !self.on {
-            return commands;
+            return Ok(commands);
         }
         if self.changed & 4 != 0 {
             commands.push(Command::Temperature(u16::from(self.cct) * 100));
@@ -148,6 +167,6 @@ impl Panel {
         if self.changed & 2 != 0 {
             commands.push(Command::Dim(self.dim));
         }
-        commands
+        Ok(commands)
     }
 }

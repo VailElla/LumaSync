@@ -480,11 +480,29 @@ dialog {
 dialog::backdrop {
   background: #060a10bc;
 }
-#prompt {
-  margin-bottom: 36px;
+#dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 5vh, 32px);
+  padding: clamp(14px, 5vh, 28px);
 }
-#confirm {
-  min-width: 108px;
+#dialog.above {
+  flex-direction: column-reverse;
+}
+#dialog .row {
+  flex: none;
+  flex-wrap: nowrap;
+}
+#dialog.swap .row {
+  flex-direction: row-reverse;
+}
+#dialog button {
+  min-width: min(100px, 45%);
+  padding-inline: 8px;
+}
+#prompt {
+  overflow-y: auto;
+  white-space: pre-wrap;
 }
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -516,6 +534,7 @@ label {
 }
 h1,
 h2,
+p,
 small,
 button,
 summary,
@@ -684,8 +703,8 @@ button.wide {
 .file svg {
   margin-right: 0;
 }
-#prompt {
-  white-space: pre-wrap;
+#saved-lamps:empty {
+  display: none;
 }
 #feedback,
 .warning {

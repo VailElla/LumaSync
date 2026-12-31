@@ -18,6 +18,14 @@
 
 The [panel link](PANEL-LINK.md) defines a separate input connection. Its panel events must never be inferred from bridge status or broadcast echoes.
 
+### Open interoperability questions for issue #2
+
+* Panel input v1 supplies one group byte (0–15) and a shared sequence counter. No independent capture maps the six labels L1–L6 to those bytes, to B1 addresses or to advertising groups. Test six distinct synthetic groups independently. Keep one explicit input-to-output binding and require captures of each selection before assigning labels or routing to multiple destinations.
+* The panel carries power, brightness and white temperature. There is no specified RGB layout or panel color event. B2 and B3 carry a two-byte hue and a raw saturation byte. The physical saturation scale for custom bridges remains open. Preserve raw bytes and reject unsupported color fields in typed requests.
+* With an eight-bit counter, a previously unseen late event and a large forward gap can be indistinguishable. A short ACK also has no transaction number. Do not infer delivery from a previous request's partial frame or reuse an ambiguous session after a reply timeout.
+* A fixed-size B8, B9 or BA report can contain the bytes `F0 B1` or even a whole panel event in its payload. A damaged length byte does not establish a new packet boundary. No capture distinguishes a truncated report followed by a short ACK from those same bytes inside the damaged report. Treat that region as untrusted for receipts and panel input, even across notifications.
+* Starting a query or changing the selected group does not interrupt the byte stream. Finish framing any earlier packet without applying it to the new request or binding. An `F0` in a failed checksum position can begin a subsequent length- and CRC-checked report after byte loss. It cannot establish a short ACK.
+
 ## 2. Host ↔ Coprocessor Serial Bridge (`SerialBridgeV1`)
 
 Used when an external BLE bridge or coprocessor interfaces with an embedded lighting controller host over UART.

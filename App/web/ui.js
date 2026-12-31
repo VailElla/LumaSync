@@ -26,10 +26,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     state = Luma.restore();
     saved = false;
   }
-  function save() {
+  function save(onStored) {
     if (shared) {
-      shared.save();
-      return;
+      shared.save(onStored);
+      return true;
     }
     try {
       localStorage.setItem(storage, JSON.stringify(state));
@@ -42,7 +42,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           "无法写入本地存储，更改仅在本次运行有效。",
         ),
       );
+      return false;
     }
+    onStored?.(state);
+    return true;
   }
   const t = (en, zh) =>
     (
@@ -54,6 +57,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       : en;
   const btn = (action, label, cls = "", extra = "") =>
     `<button data-action="${action}" class="${cls}" ${extra}>${label}</button>`;
+  const commandButton = (id, label, cls = "") =>
+    btn(id, label, cls, busy ? "data-command disabled" : "data-command");
+  function setBusy(value) {
+    busy = value;
+    for (const button of document.querySelectorAll("[data-command]"))
+      button.disabled = value;
+  }
   const toggle = (id, label, checked) =>
     `<label>${label}<input id="${id}" aria-label="${esc(label)}" type="checkbox" ${checked ? "checked" : ""}></label>`;
   const field = (id, label, value = "", type = "text", attr = "") =>
@@ -97,12 +107,26 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     picker.showModal();
     picker.querySelector(".active")?.focus();
   }
+  // Only the direct light editor uses the lamp range. Sequence fields
+  // retain the controller's scale, including when a lamp is open.
+  const lampRange = [27, 65], controllerRange = [18, 100];
+  function whiteRange(prefix) {
+    if (link.direct && prefix === "l") return lampRange;
+    if (link.detected && link.output) return controllerRange;
+    return null;
+  }
+  function whiteValues(prefix, light) {
+    const range = whiteRange(prefix);
+    if (!range) return light;
+    return {
+      ...light,
+      dim: Math.min(100, light.dim),
+      cct: light.cct === 0 ? 46 : Luma.clamp(light.cct, ...range),
+    };
+  }
   const displayValue = (id, value) => {
     if (id.endsWith("-hue")) return value + "°";
-    if (
-      (link.detected && link.output) ||
-      (link.direct && id.startsWith("l-"))
-    ) {
+    if (whiteRange(id.split("-")[0])) {
       if (id.endsWith("-dim")) return value + "%";
       if (id.endsWith("-cct")) return value * 100 + " K";
     }
@@ -173,7 +197,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     receipt = "",
     busy = false,
     target,
-    preferGroupA = false;
+    outputRevision = 0,
+    controllerAddress;
   const deviceName = () =>
     link.name ||
     (link.kind === "serial"
@@ -195,6 +220,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return t(
         "No device selected. Try again with the light nearby.",
         "没有选中设备。请把灯移近后重试。",
+      );
+    if (!link.native && !navigator.bluetooth?.requestDevice &&
+        /bluetooth unavailable/i.test(message))
+      return t(
+        "This browser cannot discover devices. Use a browser with Web Bluetooth or edit a local draft.",
+        "当前浏览器无法查找设备。请换用支持 Web Bluetooth 的浏览器，或先编辑本机草稿。",
       );
     if (
       /permission|bluetooth unavailable|bluetooth is off|scanner unavailable/i.test(
@@ -290,10 +321,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   function monitor() {
     const el = $("monitor");
     el.hidden = !events.length || page !== "devices" || !link.ready;
+    const heading = t("Connection log", "连接日志");
     if (!$("traffic"))
-      el.innerHTML = card(
-        details(t("Connection log", "连接日志"), '<pre id="traffic"></pre>'),
-      );
+      el.innerHTML = card(details(heading, '<pre id="traffic"></pre>'));
+    else el.querySelector("summary").textContent = heading;
     $("traffic").textContent = events.join("\n");
   }
   function connection() {
@@ -342,10 +373,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       }
       return;
     }
-    if (e.type === "found") {
-      if ($("nearby")) $("nearby").innerHTML = nearby();
-      return;
-    }
+    if (e.type === "found") return refreshNearby(link);
     if (e.type === "rx") {
       const r = e.result;
       record(
@@ -357,7 +385,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       );
       if (r.info && r.cmd === 185) {
         connection();
-        if (page === "devices" && !busy) render();
+        if (!busy && page === "devices" && !panelView && link.output &&
+            !document.querySelector('[data-action="adjust"]')) render();
       }
       return;
     }
@@ -370,10 +399,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       setup = false;
     }
     if (e.type === "closed" || e.type === "error" || e.type === "reconnecting") {
-      resetOutput();
-      shared?.share(false);
-      target = null;
-      receipt = "";
+      releaseOutput();
       issue = link.reconnecting
         ? t("Reconnecting to the light…", "正在重新连接灯具…")
         : explain(e.text || "Disconnected");
@@ -381,39 +407,36 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     if (e.type === "ready") {
       pairing = "";
-      preferGroupA =
-        link.detected &&
-        ["mask", "gid", "mode"].every(
-          (key) => state.light[key] === Luma.lightDefaults[key],
-        );
+      const useDefault = link.detected && addressKeys.every(
+        (key) => state.light[key] === Luma.lightDefaults[key],
+      );
+      controllerAddress = useDefault ? groupA : null;
       issue = "";
       receipt = "";
       setup = false;
     }
-    render();
+    if (page === "settings") connection();
+    else render();
   }
 
-  function ask(text, fn) {
+  const askOutput = (text, fn) => ask(text, fn, { requiresOutput: true });
+  function ask(text, fn, options) {
     $("prompt").textContent = text;
     $("cancel").textContent = t("Cancel", "取消");
     $("confirm").textContent = t("Confirm", "确认");
-    confirmAction = fn;
+    confirmAction = { fn, ...options };
     const dialog = $("dialog");
-    dialog.style.transform = "";
+    dialog.classList.remove("swap", "above");
     dialog.showModal();
-    // A double tap on the initiating control must never land on Confirm.
-    const rect = $("confirm").getBoundingClientRect();
-    if (
-      origin &&
-      rect.left < origin.right &&
-      rect.right > origin.left &&
-      rect.top < origin.bottom &&
-      rect.bottom > origin.top
-    ) {
-      const space = dialog.getBoundingClientRect().top;
-      dialog.style.transform =
-        space > 90 ? "translateY(-90px)" : "translateY(-52px)";
-    }
+    $("prompt").scrollTop = 0;
+    // Move the action within the dialog, keeping the entire dialog on screen.
+    const overlaps = () => {
+      const rect = $("confirm").getBoundingClientRect();
+      return origin && rect.left < origin.right && rect.right > origin.left &&
+        rect.top < origin.bottom && rect.bottom > origin.top;
+    };
+    if (overlaps()) dialog.classList.add("swap");
+    if (overlaps()) dialog.classList.add("above");
     $("cancel").focus();
   }
   function cancel() {
@@ -421,10 +444,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     confirmAction = null;
     $("dialog").close();
   }
+  // A dial receipt or a change of controller scale can replace the look
+  // being confirmed while the dialog is open. Keep the name for a retry.
+  function checkSceneLight() {
+    const captured = confirmAction?.sceneLight;
+    if (!captured) return;
+    const light = displayedLight();
+    if (Object.keys(captured).some((key) => captured[key] !== light[key])) cancel();
+  }
   $("cancel").onclick = cancel;
   $("dialog").oncancel = cancel;
   $("confirm").onclick = async () => {
-    const fn = confirmAction;
+    const fn = confirmAction?.fn;
     confirmAction = null;
     $("dialog").close();
     try {
@@ -484,12 +515,28 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         );
   }
   function resetOutput() {
+    // An address can change and change back while a write waits for an ACK.
+    outputRevision++;
+    // A scene load also replaces the direct editor. Revoke a waiting live
+    // preview without interrupting an explicit action or the desktop lease.
+    if (link.direct && jobs[0]?.live) link.cancelPublication();
+    target = null;
     pending = null;
     stopFollowing();
+    status("");
+  }
+  function releaseOutput() {
+    if (confirmAction?.requiresOutput) cancel();
+    resetOutput();
+    shared?.share(false);
+    controllerAddress = null;
   }
   function stopFollowing() {
     if (binding?.native) link.post({ op: "stop" });
-    if (binding) link.cancelPublication(binding);
+    if (binding) {
+      link.cancelPublication(binding);
+      status("");
+    }
     if (pending?.owner) pending = null;
     binding = lastPanel = draftOwner = null;
     input.select(panel.ready ? panelGroup : undefined);
@@ -532,10 +579,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       if ($("panel-value")) $("panel-value").textContent = panelValue();
       return;
     }
-    if (event.type === "found") {
-      if ($("panel-nearby")) $("panel-nearby").innerHTML = nearby(panel);
-      return;
-    }
+    if (event.type === "found") return refreshNearby(panel);
     if (
       event.type === "closed" ||
       event.type === "error" ||
@@ -547,23 +591,19 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       panelIssue = panel.ready || panel.reconnecting ? "" : explain(event.text || "Disconnected");
       if (panelIssue) toast(panelIssue);
     }
-    if (page === "devices") render();
+    if (page === "devices" && panelView) render();
   }
   function applyPanelReceipt(fields) {
     target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
     Object.assign(state.light, fields);
-    preferGroupA = false;
+    controllerAddress = null;
     save();
     status(
       link.hasReplies
         ? t("Panel command acknowledged.", "控制器已收到主控指令。")
         : t("Sent without a reply.", "已请求发送，暂无回执。"),
     );
-    if (page === "devices") render();
-    if (page === "lights") {
-      if ($("l-on")) $("l-on").checked = fields.on;
-      reflectSliders(fields);
-    }
+    reflectLight();
   }
   async function forward() {
     clearTimeout(forwardTimer);
@@ -588,6 +628,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     pending = null;
     if (link.codec !== codec || !link.output) return;
     if (owner && (binding !== owner || !panel.ready)) return;
+    const revision = outputRevision;
     forwarding = true;
     try {
       const frame = codec.light(fields);
@@ -597,7 +638,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ? link.request(frame, undefined, undefined, source)
         : link.send(frame, source);
       await liveWrite;
-      if (link.codec !== codec || (owner && binding !== owner)) return;
+      if (link.codec !== codec || revision !== outputRevision ||
+          (owner && binding !== owner)) return;
       target = link.hasReplies ? [fields.mask, fields.gid].join() : null;
       if (draftOwner !== update) return;
       if (owner) return applyPanelReceipt(fields);
@@ -607,7 +649,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : t("Sent without a reply.", "已请求发送，暂无回执。"),
       );
     } catch (error) {
-      if (link.codec !== codec || error.message === "Superseded") return;
+      if (link.codec !== codec || revision !== outputRevision ||
+          error.message === "Superseded") return;
       if (owner && binding === owner) {
         stopFollowing();
         panelIssue = explain(error);
@@ -648,7 +691,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       (panelIssue ? warning(panelIssue) : "") +
       card(
         title(t("1 · Choose the light", "1 · 选择要控制的灯")) +
-          (canFollow()
+          (outputReady()
             ? note(
                 link.direct
                   ? lampName()
@@ -704,7 +747,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 groupLabels,
               ) +
               `<p class="note" id="panel-value" role="status">${panelValue()}</p>` +
-              (canFollow()
+              (outputReady()
                 ? note(
                     t(
                       "Follow power, brightness and temperature. Check the lamp itself to confirm each change.",
@@ -731,6 +774,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   async function panelAction(id, k) {
     if (id === "handheld") {
+      checkOutput();
       panelView = true;
       return navigate("devices");
     }
@@ -752,14 +796,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       await panel.close();
     } else if (id === "follow") {
       if (binding) stopFollowing();
-      else if (panel.ready && canFollow()) {
-        const { mask, gid, mode } = displayedLight();
+      else if (panel.ready && outputReady()) {
         input.discardPartial();
         binding = {
           codec: link.codec,
           native: window.lumaNativeFollow && link.kind === "ble",
           panelGeneration: panel.generation,
-          output: { mask, gid, mode },
+          output: addressOf(displayedLight()),
         };
         if (binding.native) {
           link.post({
@@ -781,7 +824,30 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         receipt = t("Listening for your next change.", "等待下一次旋钮操作。");
       }
     } else if (id.startsWith("pick-")) return panel.choose(Number(k));
-    render();
+    if (page === "devices" && panelView) render();
+  }
+
+  // Discovery can add a result between pointerdown and click. Reuse the
+  // buttons by device ID so an unrelated result cannot steal a tap or focus.
+  function refreshNearby(source) {
+    const list = $(source === panel ? "panel-nearby" : "nearby");
+    if (!list) return;
+    const current = new Map(
+      Array.from(list.children, (row) => [row.dataset.action, row]),
+    );
+    const template = document.createElement("template");
+    template.innerHTML = nearby(source);
+    for (const [i, next] of Array.from(template.content.children).entries()) {
+      const key = next.dataset.action;
+      const row = current.get(key) || next;
+      current.delete(key);
+      if (!row.isEqualNode(next)) {
+        row.disabled = next.disabled;
+        row.innerHTML = next.innerHTML;
+      }
+      if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null);
+    }
+    for (const old of current.values()) old.remove();
   }
 
   function nearby(source = link) {
@@ -816,10 +882,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   const emitter = new Lighting.Transmitter();
   const directAvailable = () => link.direct && emitter.known;
-  const canFollow = () => link.output || directAvailable();
+  const outputReady = () => link.output || directAvailable();
   const lampName = () => t("Lamp group ", "灯组 ") + emitter.group;
   let pairing = "",
     relayEnabled,
+    relayRequest,
     testLevel = 5,
     trial = null;
   const trialBusy = () => link.direct && trial === link.codec;
@@ -835,19 +902,32 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     for (const i of intents) {
       if (i.command === "dim") l.dim = i.value;
       if (i.command === "temperature")
-        l.cct = Luma.clamp(Math.round(i.value / 100), 27, 65);
+        l.cct = Luma.clamp(Math.round(i.value / 100), ...lampRange);
       if (i.command === "on" || i.command === "off") l.on = i.command === "on";
     }
     state.light = l;
     save();
-    if (page === "lights") reflectSliders(l);
+    reflectLight();
   }
-  function reflectSliders(l) {
-    for (const key of ["dim", "cct"]) {
-      const el = $("l-" + key);
-      if (!el || el.matches(":active")) continue;
-      el.value = l[key];
-      $("out-" + el.id).textContent = displayValue(el.id, l[key]);
+  // A new step follows the editor until its first edit. Saved steps and
+  // drafts own their values, including the hidden power field.
+  function reflectLight(previous) {
+    checkSceneLight();
+    const freshStep = page === "timeline" && stepIndex < 0 && !draft;
+    if (!freshStep && page !== "lights") return;
+    const prefix = freshStep ? "st" : "l";
+    const light = displayedLight();
+    const keys = previous ? Object.keys(Luma.lightDefaults) : ["on", "dim", "cct"];
+    for (const key of keys) {
+      if (previous && previous[key] === light[key]) continue;
+      const el = $(prefix + "-" + key);
+      if (!el || editingNumber(el) || (el.type === "range" && el.matches(":active"))) continue;
+      if (el.type === "checkbox") el.checked = light[key];
+      else {
+        el.value = light[key];
+        if (el.type === "range")
+          $("out-" + el.id).textContent = displayValue(el.id, el.value);
+      }
     }
   }
   function currentJob(job) {
@@ -855,6 +935,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       link.direct &&
       link.codec === job.codec &&
       job.group === emitter.group &&
+      (!job.live || job.revision === outputRevision) &&
       (!job.owner || binding === job.owner) &&
       (!job.ticket || shared?.owner === job.ticket.owner)
     );
@@ -1036,7 +1117,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         live &&
         last?.live &&
         last.owner === owner &&
-        last.codec === link.codec
+        currentJob(last)
       ) {
         last.changes.push(...changes);
         if (!owner) drain();
@@ -1047,6 +1128,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       jobs.push({
         codec: link.codec,
         group: emitter.group,
+        revision: outputRevision,
         changes,
         live,
         owner,
@@ -1174,7 +1256,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     return (
       card(
         row(title(lampName()) + btn("disconnect", t("Close", "退出"))) +
-          savedLamps() +
+          `<div id="saved-lamps">${savedLamps()}</div>` +
           (link.viaRelay
             ? note(
                 t("Via ", "通过电脑发送 · ") +
@@ -1272,24 +1354,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             btn("direct-on", icon("circle") + t("Switch on", "开灯")) +
               btn("direct-off", t("Switch off", "关灯")),
           ) +
-          slider(
-            "l-dim",
-            t("Brightness", "亮度"),
-            l.dim,
-            0,
-            100,
-            "0%",
-            "100%",
-          ) +
-          slider(
-            "l-cct",
-            t("Temperature", "色温"),
-            l.cct,
-            27,
-            65,
-            t("Warm · 2700 K", "暖光 · 2700 K"),
-            t("Cool · 6500 K", "冷光 · 6500 K"),
-          ) +
+          brightness("l", l) +
           feedback() +
           btn(
             "direct-apply",
@@ -1314,29 +1379,81 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       render();
     }
   }
-  function changeLamp(group, forget = false) {
+  // The visible address may still be invalid or waiting for a blur event.
+  function unfinishedAddress() {
+    if (!link.output) return;
+    const light = displayedLight();
+    for (const key of addressKeys) {
+      const control = $("l-" + key);
+      if (control && (!control.validity.valid || Number(control.value) !== light[key]))
+        return control;
+    }
+  }
+  function checkOutput() {
+    const control = unfinishedAddress();
+    if (control) {
+      read(control.id);
+      throw Error(t("Check the controller output before sending.", "请先检查控制器输出设置。"));
+    }
+    if ($("lamp-group") && read("lamp-group") !== emitter.group)
+      throw Error(t("Finish selecting the lamp group first.", "请先完成灯组选择。"));
+  }
+  function invalidateLamp() {
     link.cancelPublication();
-    resetOutput();
-    shared?.share(false);
+    releaseOutput();
     // Invalidate older commands even when returning to the same lamp group.
     link.codec = {};
+    pairing = "";
+  }
+  window.addEventListener("storage", (event) => {
+    if (event.key !== null && event.key !== emitter.key) return;
+    if (event.storageArea !== localStorage) return;
+    // Read the latest record, not a delayed event's snapshot. The selected
+    // group belongs to this window, even when another window is sending.
+    const latest = new Lighting.Transmitter();
+    const changed = latest.id.join() !== emitter.id.join() ||
+      latest.groups.has(emitter.group) !== emitter.known;
+    const groupsChanged = latest.groups.size !== emitter.groups.size ||
+      [...latest.groups].some((group) => !emitter.groups.has(group));
+    emitter.id = latest.id;
+    emitter.seq = latest.seq;
+    emitter.groups = latest.groups;
+    if (!link.direct) {
+      if (changed && link.kind === "idle" && page === "devices" && !setup && !panelView)
+        render();
+      return;
+    }
+    if (changed) {
+      invalidateLamp();
+      if (page === "devices" || page === "lights") render();
+    } else if (groupsChanged && $("saved-lamps")) {
+      if ($("picker").open) $("picker").close();
+      $("saved-lamps").innerHTML = savedLamps();
+    }
+  });
+  function changeLamp(group, forget = false) {
+    invalidateLamp();
+    const previous = emitter.group;
     emitter.group = group;
-    emitter.save({ confirmed: forget ? false : undefined });
-    pairing = receipt = "";
-    render();
+    try {
+      emitter.save({ confirmed: forget ? false : undefined });
+    } catch (error) {
+      // A failed save must never move a completed trial to another group.
+      emitter.group = previous;
+      throw error;
+    } finally {
+      render();
+    }
   }
   async function directAction(id) {
     if (id === "direct") return openDirect(false);
     if (id === "direct-computer" || id === "direct-retry")
       return openDirect(true);
-    if (id === "direct-relay") {
-      const info = await Lighting.radio(relayEnabled ? "stop" : "start");
-      relayEnabled = info.relay;
-      return render();
-    }
+    if (id === "direct-relay") return requestRelay(relayEnabled ? "stop" : "start");
     if (!link.direct || trialBusy()) return;
+    checkOutput();
     if (id === "direct-forget")
-      return ask(
+      return askOutput(
         t("Remove this group from this device?", "从本机移除这个灯组？"),
         () => changeLamp(emitter.group, true),
       );
@@ -1345,15 +1462,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       applyDesired([{ command: "dim", value: testLevel }]);
       return action("adjust");
     }
+    const current = link.codec;
+    const sendToLamp = async (intents, options) => {
+      try {
+        await transmit(intents, options);
+      } catch (error) {
+        if (link.codec === current) throw error;
+      }
+    };
     if (id === "direct-pair" || id === "direct-test") {
       const pair = id === "direct-pair";
       testLevel = pair ? 5 : nextTestLevel();
-      const current = link.codec;
       trial = current;
       pairing = pair ? "" : "sent";
       render();
       try {
-        await transmit(
+        await sendToLamp(
           [pair ? { command: "pair" } : { command: "dim", value: testLevel }],
           { test: true },
         );
@@ -1367,18 +1491,16 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                 "已发出 " + testLevel + "% 亮度指令。",
               ),
         );
-      } catch (error) {
-        if (link.codec === current) throw error;
       } finally {
         if (trial === current) trial = null;
-        if (link.codec === current) render();
+        if (link.codec === current && page === "devices" && !panelView) render();
       }
       return;
     }
     if (id === "direct-on" || id === "direct-off")
-      return transmit([{ command: id.slice(7) }]);
+      return sendToLamp([{ command: id.slice(7) }]);
     if (id === "direct-apply")
-      return transmit([
+      return sendToLamp([
         { command: "temperature", value: read("l-cct") * 100 },
         { command: "dim", value: read("l-dim") },
       ]);
@@ -1403,10 +1525,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           : "") +
         btn(
           "direct-relay",
-          relayEnabled
-            ? t("Stop relay", "关闭蓝牙中继")
-            : t("Start relay", "开启蓝牙中继"),
+          relayLabel(),
           relayEnabled ? "" : "primary",
+          relayBusy() ? "disabled" : "",
         ),
     );
   }
@@ -1466,8 +1587,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         t("Can't find your device?", "找不到设备？"),
         note(
           t(
-            "Allow Bluetooth in Settings and disconnect other lighting apps. If your light pairs at power-on, use the pairing button above.",
-            "请允许蓝牙访问，并断开其他控灯应用。需要开灯配对的灯具不会出现在搜索结果里。",
+            Lighting.supportsDirect
+              ? "Allow Bluetooth in Settings and disconnect other lighting apps. If your light pairs at power-on, use the pairing button above."
+              : "Use a browser with Web Bluetooth, allow Bluetooth access and disconnect other lighting apps.",
+            Lighting.supportsDirect
+              ? "请允许蓝牙访问，并断开其他控灯应用。需要开灯配对的灯具不会出现在搜索结果里。"
+              : "请使用支持 Web Bluetooth 的浏览器，允许蓝牙访问，并断开其他控灯应用。",
           ),
         ),
       )
@@ -1661,7 +1786,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   field("data", t("Data · 5 bytes", "数据 · 5 字节")),
               )
             : field("body", t("Payload · hex", "数据 · 十六进制"))) +
-          btn("packet", t("Review & send", "检查并发送"), "primary"),
+          commandButton("packet", t("Review & send", "检查并发送"), "primary"),
       ) + mesh()
     );
   }
@@ -1725,7 +1850,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
               ) +
               row(
                 (link.hasReplies
-                  ? btn(
+                  ? commandButton(
                       "query",
                       link.status
                         ? t("Refresh status", "刷新状态")
@@ -1766,7 +1891,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                             t("Output mask", "输出掩码"),
                             state.light.mask,
                           ),
-                      ) + btn("global", t("Apply configuration", "发送配置"))) +
+                      ) + commandButton("global", t("Apply configuration", "发送配置"))) +
                     (shared
                       ? toggle(
                           "share",
@@ -1831,44 +1956,26 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ),
     );
   }
-  const brightness = (prefix, l) =>
-    link.detected && link.output
-      ? slider(
-          prefix + "-dim",
-          t("Brightness", "亮度"),
-          Math.min(100, l.dim),
-          0,
-          100,
-          t("Dim", "暗"),
-          t("Bright", "亮"),
-        ) +
-        slider(
-          prefix + "-cct",
-          t("Color temperature", "色温"),
-          l.cct === 0 ? 46 : Luma.clamp(l.cct, 18, 100),
-          18,
-          100,
-          t("Warm", "暖光"),
-          t("Cool", "冷光"),
-        )
-      : slider(
-          prefix + "-dim",
-          t("Brightness", "亮度"),
-          l.dim,
-          0,
-          255,
-          t("Lower", "低"),
-          t("Higher", "高"),
-        ) +
-        slider(
-          prefix + "-cct",
-          t("White light temperature", "白光色温"),
-          l.cct,
-          0,
-          255,
-          t("Warmer", "暖"),
-          t("Cooler", "冷"),
-        );
+  function brightness(prefix, light) {
+    const range = whiteRange(prefix);
+    const direct = range === lampRange;
+    const l = whiteValues(prefix, light);
+    const [min, max] = range || [0, 255];
+    const warm = t("Warm", "暖光"), cool = t("Cool", "冷光");
+    return slider(
+      prefix + "-dim",
+      t("Brightness", "亮度"),
+      l.dim, 0, range ? 100 : 255,
+      direct ? "0%" : range ? t("Dim", "暗") : t("Lower", "低"),
+      direct ? "100%" : range ? t("Bright", "亮") : t("Higher", "高"),
+    ) + slider(
+      prefix + "-cct",
+      range ? t("Color temperature", "色温") : t("White light temperature", "白光色温"),
+      l.cct, min, max,
+      direct ? warm + " · " + min * 100 + " K" : range ? warm : t("Warmer", "暖"),
+      direct ? cool + " · " + max * 100 + " K" : range ? cool : t("Cooler", "冷"),
+    );
+  }
   const color = (prefix, l) =>
     slider(prefix + "-hue", t("Color", "颜色"), l.hue, 0, 360) +
     slider(
@@ -1880,6 +1987,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       t("Muted", "淡"),
       t("Vivid", "浓"),
     );
+  const groupA = { mask: 64, gid: 10, mode: 1 };
+  const addressKeys = Object.keys(groupA);
+  const addressOf = ({ mask, gid, mode }) => ({ mask, gid, mode });
   const addressing = (prefix, l) =>
     fields(
       num(prefix + "-mask", t("Output mask", "输出掩码"), l.mask) +
@@ -1896,35 +2006,26 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ? ""
       : note(t("Controller scale · 0–255", "控制器刻度 · 0–255"));
   const sendButton = (id, label) =>
-    link.output ? btn(id, label, "primary wide", busy ? "disabled" : "") : "";
+    link.output ? commandButton(id, label, "primary wide") : "";
   // Derive the connected draft without replacing saved values when a device
   // merely replies to a status request. Save the values the user actually saw.
   function displayedLight() {
-    const l = state.light;
-    if (link.direct)
-      return {
-        ...l,
-        dim: Math.min(100, l.dim),
-        cct: l.cct === 0 ? 46 : Luma.clamp(l.cct, 27, 65),
-      };
-    if (!link.detected || !link.output) return l;
-    return {
-      ...l,
-      ...(preferGroupA ? { mask: 64, gid: 10, mode: 1 } : {}),
-      dim: Math.min(100, l.dim),
-      cct: l.cct === 0 ? 46 : Luma.clamp(l.cct, 18, 100),
-    };
+    const l = whiteValues("l", state.light);
+    return controllerAddress && link.output
+      ? { ...l, ...controllerAddress }
+      : l;
   }
   function editLight(key, value) {
     draftOwner = null;
     const displayed = displayedLight();
     // The automatic address may differ from the unedited studio defaults.
-    if (["mask", "gid", "mode"].includes(key) && displayed[key] !== value) {
+    if (addressKeys.includes(key) && displayed[key] !== value) {
       resetOutput();
     }
     state.light = { ...displayed, [key]: value };
-    preferGroupA = false;
-    status("");
+    // Before the first status reply, an offline brightness edit has no
+    // controller address. Only an explicit address edit overrides group A.
+    if (link.output || addressKeys.includes(key)) controllerAddress = null;
     save();
   }
   function whiteLight(l) {
@@ -1942,11 +2043,11 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   function lights() {
     if (link.direct) return directLights();
     if (!state.settings.continuous) return enableCard();
-    const l = state.light;
+    const l = displayedLight();
     if (link.detected && link.output)
       return (
         draftBanner() +
-        whiteLight(displayedLight()) +
+        whiteLight(l) +
         card(panelOption()) +
         btn("scenes", t("Save as a scene", "保存为场景"))
       );
@@ -2029,8 +2130,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                     num("flags", t("Options", "选项值"), 0),
                 ) +
                 row(
-                  btn("sync", t("Send pulse settings", "发送脉冲设置")) +
-                    btn("pulse", t("One pulse", "单次脉冲"), "danger"),
+                  commandButton("sync", t("Send pulse settings", "发送脉冲设置")) +
+                    commandButton("pulse", t("One pulse", "单次脉冲"), "danger"),
                 ),
             ),
           )
@@ -2039,16 +2140,19 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   const duration = (ms) => ms / 1000 + t(" s", " 秒");
   const stepLabel = (i) => t("Step ", "第 ") + (i + 1) + t("", " 步");
+  function currentStep() {
+    if (draft) return draft;
+    const step = state.steps[stepIndex];
+    return {
+      light: { ...(step || displayedLight()) },
+      seconds: step ? step.ms / 1000 : 1,
+      fade: step?.fade ?? false,
+      wait: step?.wait ?? false,
+    };
+  }
   function timeline() {
     if (!state.settings.continuous) return enableCard();
-    const steps = state.steps,
-      s = draft ||
-        steps[stepIndex] || {
-          ...displayedLight(),
-          ms: 1000,
-          fade: false,
-          wait: false,
-        };
+    const steps = state.steps, s = currentStep();
     const strip = steps
       .map((st, i) =>
         btn(
@@ -2093,20 +2197,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             num(
               "st-seconds",
               t("Duration (seconds)", "持续时间（秒）"),
-              s.ms / 1000,
+              s.seconds,
               0.005,
               327.675,
               0.005,
             ) + toggle("fade", t("Fade gradually", "渐变过渡"), s.fade),
           ) +
-          brightness("st", s) +
+          brightness("st", s.light) +
           details(
             t("Color and effects", "颜色与灯效"),
-            color("st", s) + effects("st", s),
+            color("st", s.light) + effects("st", s.light),
           ) +
           details(
             t("Output and trigger", "输出与触发"),
-            addressing("st", s) +
+            addressing("st", s.light) +
               toggle("wait", t("Wait for a trigger", "等待外部触发"), s.wait),
           ) +
           row(
@@ -2139,7 +2243,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   )
                 : "") +
               (stepIndex >= 0
-                ? btn(
+                ? commandButton(
                     "write-step",
                     t("Send saved step ", "发送已保存的第 ") +
                       (stepIndex + 1) +
@@ -2147,9 +2251,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                   )
                 : "") +
               row(
-                btn("op-1", t("Play", "播放")) +
-                  btn("op-2", t("Pause", "暂停")) +
-                  btn("op-0", t("Stop", "停止")),
+                commandButton("op-1", t("Play", "播放")) +
+                  commandButton("op-2", t("Pause", "暂停")) +
+                  commandButton("op-0", t("Stop", "停止")),
               ),
           )
         : "")
@@ -2167,42 +2271,44 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             t("Includes lighting and sequence steps.", "包含灯光设置和序列。"),
           ),
       ) +
-      (state.scenes.length
-        ? '<div class="grid">' +
-          state.scenes
-            .map((s, i) =>
-              card(
-                title(esc(s.name)) +
-                  note(
-                    t("Brightness ", "亮度 ") +
-                      displayValue("l-dim", s.light.dim) +
-                      " · " +
-                      t("Temperature ", "色温 ") +
-                      displayValue("l-cct", s.light.cct) +
-                      " · " +
-                      s.steps.length +
-                      t(" steps", " 步"),
-                  ) +
-                  row(
-                    btn("load-" + i, t("Load draft", "载入草稿")) +
-                      btn("replace-" + i, t("Overwrite", "覆盖")) +
-                      btn("delete-" + i, t("Delete", "删除"), "danger"),
-                  ),
-              ),
-            )
-            .join("") +
-          "</div>"
-        : card(
-            title(t("No saved scenes", "还没有场景")) +
-              note(
-                t(
-                  "Adjust the light, then save it here.",
-                  "调整灯光后，在这里保存。",
-                ),
-              ) +
-              btn("lights", t("Adjust light", "去调光")),
-          ))
+      `<div id="scene-list" class="grid">${sceneCards()}</div>`
     );
+  }
+  function sceneCards() {
+    if (!state.scenes.length)
+      return card(
+        title(t("No saved scenes", "还没有场景")) +
+          note(
+            t(
+              "Adjust the light, then save it here.",
+              "调整灯光后，在这里保存。",
+            ),
+          ) +
+          btn("lights", t("Adjust light", "去调光")),
+      );
+    return state.scenes
+      .map((s, i) => {
+        const light = whiteValues("l", s.light);
+        return card(
+          title(esc(s.name)) +
+            note(
+              t("Brightness ", "亮度 ") +
+                displayValue("l-dim", light.dim) +
+                " · " +
+                t("Temperature ", "色温 ") +
+                displayValue("l-cct", light.cct) +
+                " · " +
+                s.steps.length +
+                t(" steps", " 步"),
+            ) +
+            row(
+              btn("load-" + i, t("Load draft", "载入草稿")) +
+                btn("replace-" + i, t("Overwrite", "覆盖")) +
+                btn("delete-" + i, t("Delete", "删除"), "danger"),
+            ),
+        );
+      })
+      .join("");
   }
   function githubLink(path, label) {
     const target = link.native ? "" : ' target="_blank"';
@@ -2257,7 +2363,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       card(
         title(t("About & legal", "关于与法律")) +
           note(
-            "LumaSync 0.1.6 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
+            "LumaSync 0.1.7 · © 2026 VailElla and LumaSync Contributors · Apache-2.0",
           ) +
           note(
             t(
@@ -2287,8 +2393,19 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       )
     );
   }
+  // A status reply or a shared edit can arrive before a number commits
+  // on blur. Keep the input itself, including its pending change event.
+  let numberEdit;
+  const editingNumber = (el) =>
+    el.type === "number" &&
+    (!el.validity.valid || (el === numberEdit && el === document.activeElement));
   function render() {
+    checkSceneLight();
     if ($("picker").open) $("picker").close();
+    const active = document.activeElement;
+    const unfinished = Array.from(
+      document.querySelectorAll('#panel input[id^="l-"][type="number"]'),
+    ).filter(editingNumber);
     document.documentElement.lang = t("en", "zh-CN");
     $("nav").setAttribute("aria-label", t("Navigation", "主导航"));
     $("nav").innerHTML = Object.entries(tabs())
@@ -2308,6 +2425,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     $("panel").innerHTML = { devices, lights, timeline, scenes, settings }[
       page
     ]();
+    for (const field of unfinished) $(field.id)?.replaceWith(field);
+    if (active?.type === "number" &&
+        (active.id.startsWith("l-") || (draft && active.id.startsWith("st-")))) {
+      const next = $(active.id);
+      const section = next?.closest("details");
+      if (section) section.open = true;
+      next?.focus({ preventScroll: true });
+    }
+    const selected = document.querySelector(".timeline .chosen");
+    if (selected) {
+      const strip = selected.parentElement;
+      strip.scrollLeft = selected.offsetLeft - strip.offsetLeft -
+        (strip.clientWidth - selected.offsetWidth) / 2;
+    }
     connection();
     monitor();
   }
@@ -2324,25 +2455,45 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       ? Number(el.value)
       : el.value.trim();
   }
-  function updateRelay({ relay }) {
-    relayEnabled = relay;
+  const relayBusy = () => !!relayRequest && relayRequest.op !== "status";
+  const relayLabel = () => relayBusy()
+    ? t("Please wait…", "请稍候…")
+    : relayEnabled ? t("Stop relay", "关闭蓝牙中继") : t("Start relay", "开启蓝牙中继");
+  function reflectRelay() {
     const button = document.querySelector('[data-action="direct-relay"]');
-    if (button) {
-      button.textContent = relay
-        ? t("Stop relay", "关闭蓝牙中继")
-        : t("Start relay", "开启蓝牙中继");
-      button.classList.toggle("primary", !relay);
+    if (!button) return;
+    button.textContent = relayLabel();
+    button.classList.toggle("primary", !relayEnabled);
+    button.disabled = relayBusy();
+  }
+  // An explicit action or an unsolicited native change supersedes a slow
+  // status read. Update only the button so other open controls keep focus.
+  async function requestRelay(op) {
+    if (relayBusy()) return;
+    const request = { op };
+    relayRequest = request;
+    reflectRelay();
+    try {
+      const { relay } = await Lighting.radio(op);
+      if (relayRequest === request) relayEnabled = relay;
+    } catch (error) {
+      if (relayRequest === request && page === "settings") toast(explain(error));
+    } finally {
+      if (relayRequest === request) {
+        relayRequest = null;
+        reflectRelay();
+      }
     }
   }
   if (Lighting.apple && Lighting.canHost)
-    window.lumaRelayChanged = (relay) => updateRelay({ relay });
+    window.lumaRelayChanged = (enabled) => {
+      relayRequest = null;
+      relayEnabled = enabled;
+      reflectRelay();
+    };
   function navigate(id) {
     page = id;
-    if (id === "settings" && Lighting.canHost) {
-      Lighting.radio("status")
-        .then(updateRelay)
-        .catch(() => {});
-    }
+    if (id === "settings" && Lighting.canHost) requestRelay("status");
     presets.cancel();
     render();
     document.querySelector("main").scrollTop = 0;
@@ -2354,22 +2505,41 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       $("feedback").textContent = message;
     }
   }
+  // Validate the entire editor before committing any of its fields. A step
+  // inherits hidden fields (such as power) from itself, not today's light.
+  function readLight(prefix, base) {
+    const values = { ...base };
+    for (const key of Object.keys(Luma.lightDefaults)) {
+      const id = prefix + "-" + key;
+      if ($(id)) values[key] = read(id);
+    }
+    return values;
+  }
+  // Editing is allowed to pass through incomplete numbers. Convert the
+  // duration and validate all fields together only when saving the step.
+  function editStep(el, key) {
+    draft ??= currentStep();
+    if (key === "seconds") draft.seconds = el.value;
+    else if (key) draft.light[key] = el.value === "" ? "" : Number(el.value);
+    else draft[el.id] = el.checked;
+  }
   function stageStep() {
-    const values = {
-      ...state.light,
+    return {
+      ...readLight("st", currentStep().light),
       fade: read("fade"),
       wait: read("wait"),
       ms: Math.round(read("st-seconds") * 1000),
     };
-    for (const key of Object.keys(Luma.lightDefaults))
-      if ($("st-" + key)) values[key] = read("st-" + key);
-    return values;
   }
   function liveSlider(el, key, final) {
-    if (!["dim", "cct"].includes(key) || (!directAvailable() && !link.output))
+    if (!["dim", "cct"].includes(key) || !outputReady())
       return;
+    if (unfinishedAddress()) {
+      status(t("Check the controller output before sending.", "请先检查控制器输出设置。"));
+      return;
+    }
     const value = Number(el.value);
-    const sample = { el, value, codec: link.codec, final };
+    const sample = { el, value, revision: outputRevision, final };
     if (!final) sliderInputs.set(el, sample);
     if (link.direct) {
       const intent =
@@ -2377,7 +2547,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           ? { command: "dim", value }
           : { command: "temperature", value: value * 100 };
       transmit([intent], { sample }).catch((error) => {
-        if (sample.codec !== link.codec) return;
+        if (sample.revision !== outputRevision) return;
         if (sliderInputs.get(el) === sample) sliderInputs.delete(el);
         toast(explain(error));
       });
@@ -2392,10 +2562,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   }
   document.addEventListener("input", ({ target: el }) => {
     const [prefix, key] = el.id.split("-");
+    // Hiding feedback on blur moves the button between pointerdown and click.
+    if (prefix === "l") status("");
+    if (prefix === "l" && el.type === "number") numberEdit = el;
     if (
       prefix === "l" &&
-      ["mask", "gid", "mode"].includes(key) &&
-      Number(el.value) !== displayedLight()[key]
+      addressKeys.includes(key) &&
+      (!el.validity.valid || Number(el.value) !== displayedLight()[key])
     ) {
       resetOutput();
     }
@@ -2406,36 +2579,54 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         liveSlider(el, key, false);
       }
     }
+    if (prefix === "st") editStep(el, key);
+    if (el.closest("#manual") || el.type === "password") pendingImport = null;
     if (el.id === "scene") {
       scene = el.value;
       presets.cancel();
     }
   });
+  // Only the most recent file may update the form that selected it.
+  let pendingImport;
+  function connectionForm(data) {
+    const text = (value) => typeof value === "string" && value.trim();
+    if (!["include", "exclude"].includes(data.scope) ||
+        !["ble", "serial"].includes(data.kind)) throw Error();
+    const config = { scope: data.scope, loaded: true };
+    if (data.kind === "serial") {
+      if (!link.serial || (link.native && !text(data.path))) throw Error();
+      if (text(data.path)) config.path = data.path.trim();
+    } else {
+      if (!text(data.service) || !text(data.write) ||
+          (data.notify != null && typeof data.notify !== "string")) throw Error();
+      config.service = data.service.trim();
+      config.write = data.write.trim();
+      if (text(data.notify)) config.notify = data.notify.trim();
+    }
+    return config;
+  }
   async function importFile(input) {
     const file = input.files[0];
     if (!file) return;
     const keys = input.id === "key-file";
+    pendingImport = file;
+    const current = () => input.isConnected && pendingImport === file;
     try {
-      const data = JSON.parse(await file.text());
+      const contents = await file.text();
+      if (!current()) return;
+      const data = JSON.parse(contents);
       if (keys) link.keys.import(data);
       else {
-        if (
-          !["include", "exclude"].includes(data.scope) ||
-          !["ble", "serial"].includes(data.kind)
-        )
-          throw Error();
-        if (data.kind === "serial" && !link.serial) throw Error();
-        if (data.kind === "ble" && (!data.service || !data.write))
-          throw Error();
+        const config = connectionForm(data);
         profile = "Bridge";
         kind = data.kind;
         link.keys.clear();
-        form = { scope: data.scope, loaded: true };
-        for (const k of ["service", "write", "notify", "path"])
-          if (typeof data[k] === "string") form[k] = data[k];
+        form = config;
+        issue = "";
       }
       render();
     } catch {
+      if (!current()) return;
       throw Error(
         keys
           ? t("Invalid key file", "密钥文件格式不正确")
@@ -2445,7 +2636,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             ),
       );
     } finally {
-      input.value = "";
+      if (input.files[0] === file) input.value = "";
+      if (pendingImport === file) pendingImport = null;
     }
   }
   document.addEventListener("change", async ({ target: el }) => {
@@ -2470,27 +2662,28 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           return;
         }
         el.checked = false;
-        return ask(
+        checkOutput();
+        origin = el.getBoundingClientRect();
+        return askOutput(
           t(
             "Allow commands from this computer to control the light until you disconnect?",
             "允许本机命令行在本次连接期间控制灯光？",
           ),
           () => {
+            if (!outputReady()) throw Error("Connection changed");
             shared.share(true);
-            el.checked = true;
+            if ($("share")) $("share").checked = true;
           },
         );
       }
       if (el.type === "file") return await importFile(el);
       if (prefix === "s") {
         state.settings[key] = read(el.id);
-        if (key === "language") {
-          receipt = "";
-          issue = "";
-        }
+        if (key === "language") receipt = issue = panelIssue = "";
         save();
         render();
       } else if (prefix === "l") {
+        if (numberEdit === el) numberEdit = null;
         const value = read(el.id);
         const preview = sliderInputs.get(el);
         sliderInputs.delete(el);
@@ -2503,13 +2696,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           preview.final = true;
           if (link.direct) drain();
           else forward();
-          reflectSliders(displayedLight());
+          reflectLight();
         } else {
           editLight(key, value);
           if (el.type === "range") liveSlider(el, key, true);
         }
       } else if (prefix === "st" || el.id === "fade" || el.id === "wait") {
-        if (el.validity.valid) draft = stageStep();
+        editStep(el, key);
       } else if (el.id === "profile" || el.id === "kind") {
         if (el.id === "kind") kind = el.value;
         profile = el.id === "profile" ? el.value : "Bridge";
@@ -2518,8 +2711,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         render();
       } else if (
         ["scope", "path", "service", "write", "notify"].includes(el.id)
-      )
+      ) {
+        pendingImport = null;
         form[el.id] = read(el.id);
+      }
     } catch (err) {
       toast(explain(err));
     }
@@ -2527,13 +2722,18 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
   async function send(frame, confirmText) {
     const current = link.codec,
       generation = link.generation,
-      session = link.profile;
+      session = link.profile,
+      revision = outputRevision;
+    const white = link.bridge && frame[1] === 177;
+    const usesOutput = white || (link.bridge && frame[1] === 178);
+    const obsolete = () => usesOutput && revision !== outputRevision;
     const perform = async () => {
       if (!link.ready || current !== link.codec || link.profile !== session ||
           generation !== link.generation)
         throw Error("Connection changed");
       if (busy) throw Error("Device busy");
-      busy = true;
+      const hadOutput = link.output, hadStatus = link.status;
+      setBusy(true);
       status(t("Sending…", "正在发送…"));
       try {
         if (!link.bridge) {
@@ -2543,13 +2743,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         } else {
           // Applying a white-light setting replaces an older unsent dial
           // value. A dial turn after this click still follows the manual write.
-          if (frame[1] === 177) pending = draftOwner = null;
+          if (white) pending = draftOwner = null;
           if (liveWrite) await liveWrite;
           while (link.pending) {
             if (!(await link.pending.done)) throw Error("No controller reply");
           }
           if (!link.ready || link.codec !== current)
             throw Error("Connection changed");
+          if (obsolete()) return;
           record("TX · " + Wire.hex(frame));
           let message;
           if (!link.hasReplies) {
@@ -2557,7 +2758,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             message = t("Send requested.", "已请求发送。");
           } else {
             const r = await link.request(frame);
-            if (r.cmd === 177) target = frame.slice(3, 5).join();
             message =
               r.cmd === 185
                 ? t(
@@ -2569,10 +2769,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
                     "控制器已收到指令。",
                   );
           }
+          if (obsolete()) return;
+          if (white && link.hasReplies) target = frame.slice(3, 5).join();
           status(message);
           toast(message);
         }
       } catch (error) {
+        if (obsolete()) return;
         const message = explain(error);
         if (link.codec === current) {
           pending = null;
@@ -2580,16 +2783,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         }
         throw error;
       } finally {
-        busy = false;
+        setBusy(false);
         if (pending) forward();
-        if (page === "devices" && link.bridge && link.status) render();
+        if (current === link.codec && link.bridge &&
+            ((page === "devices" && !panelView && hadStatus !== link.status) ||
+             (hadOutput !== link.output && ["lights", "timeline", "scenes"].includes(page))))
+          render();
       }
     };
-    if (confirmText) ask(confirmText, perform);
+    if (confirmText) askOutput(confirmText, perform);
     else await perform();
   }
   function preset(action, name) {
-    presets.request(name, action, { ...state, light: displayedLight() });
+    const light = { ...displayedLight() };
+    const confirmation = presets.request(name, action, { ...state, light });
     const exists = state.scenes.some((s) => s.name === name.trim());
     const verb =
       action === "delete"
@@ -2598,16 +2805,29 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           ? t("Overwrite", "覆盖")
           : t("Save", "保存");
     ask(verb + " “" + name.trim() + "”" + t("?", "？"), () => {
-      presets.confirm(state);
+      if (!presets.confirm(state, confirmation)) return;
       scene = "";
-      save();
+      const scenes = state.scenes;
+      if (shared)
+        toast(
+          action === "delete"
+            ? t("Deleting scene…", "正在删除场景…")
+            : t("Saving scene…", "正在保存场景…"),
+        );
+      save((stored) => {
+        if (shared && JSON.stringify(stored?.scenes) !== JSON.stringify(scenes))
+          return toast(t(
+            "Scene changes could not be confirmed. Check the latest scenes.",
+            "场景更改未能确认，请检查最新场景。",
+          ));
+        toast(
+          action === "delete"
+            ? t("Scene deleted", "已删除场景")
+            : t("Scene saved on this device", "场景已保存在本机"),
+        );
+      });
       render();
-      toast(
-        action === "delete"
-          ? t("Scene deleted", "已删除场景")
-          : t("Scene saved on this device", "场景已保存在本机"),
-      );
-    });
+    }, { sceneName: name.trim(), sceneLight: action === "save" ? light : null });
   }
   async function startConnection() {
     issue = "";
@@ -2624,8 +2844,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     } catch (err) {
       issue = explain(err);
     }
-    render();
-    document.querySelector("main").scrollTop = 0;
+    if (page === "devices" && !panelView) {
+      render();
+      document.querySelector("main").scrollTop = 0;
+    }
   }
   async function action(id) {
     const [op, k] = id.split("-"),
@@ -2650,19 +2872,17 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return startConnection();
     if (id === "disconnect" || id === "again") {
       const retry = !["Direct", "Nearby"].includes(link.profile) && !link.ready;
-      resetOutput();
-      shared?.share(false);
+      releaseOutput();
       await link.close();
       setup = retry;
       issue = "";
-      receipt = "";
-      target = null;
       events.length = 0;
       if (id === "again") return startConnection();
       return navigate("devices");
     }
     if (op === "choose") return link.choose(Number(k));
     if (id === "adjust") {
+      checkOutput();
       state.settings.continuous = true;
       save();
       return navigate("lights");
@@ -2699,9 +2919,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         t("Change the controller’s active outputs?", "更改控制器启用的输出？"),
       );
     else if (["light", "color", "pulse"].includes(id)) {
-      for (const key of Object.keys(Luma.lightDefaults))
-        if ($("l-" + key)) state.light[key] = read("l-" + key);
-      preferGroupA = false;
+      state.light = readLight("l", displayedLight());
+      controllerAddress = null;
       save();
       const l = state.light;
       if (id === "light") return send(c.light(l));
@@ -2754,7 +2973,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       );
     else if (id === "upload") {
       const steps = state.steps.map((s, i) => c.step(s, i));
-      return ask(
+      return askOutput(
         t(
           "Overwrite matching controller steps? Other steps will stay in place.",
           "覆盖控制器上对应的步骤？其他步骤会保留。",
@@ -2788,7 +3007,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       presets.cancel();
       const s = state.scenes[k];
       resetOutput();
-      preferGroupA = false;
+      controllerAddress = null;
       scene = s.name;
       stepIndex = -1;
       draft = null;
@@ -2799,9 +3018,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         steps: Luma.snapshot(s).steps,
       });
       state.settings.continuous = true;
-      save();
+      const stored = save();
       navigate("lights");
-      return toast(t("Draft loaded.", "已载入草稿。"));
+      if (stored) toast(t("Draft loaded.", "已载入草稿。"));
+      return;
     }
     save();
     render();
@@ -2848,7 +3068,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         detected: route.detected, status: route.status,
       });
       if (route.direct) link.codec = {};
-      else link.setCodec(route.scope);
+      else {
+        link.setCodec(route.scope);
+        controllerAddress = addressOf(route.output);
+      }
       panelGroup = route.panelGroup;
       input.reset(panelGroup);
       binding = { codec: link.codec, native: true, output: route.output };
@@ -2856,47 +3079,88 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     };
     link.post({ op: "resume" });
   }
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", ({ persisted }) => {
+    pendingImport = null;
     if (binding?.native) return;
-    stopFollowing();
+    const connected = panel.kind !== "idle" || link.kind !== "idle";
+    releaseOutput();
     panel.close();
     link.close();
+    // A cached document returns with the same controls and JS objects.
+    // The previous output and its desktop consent ended on departure.
+    if (persisted && connected) render();
   });
   if (window.SharedStudio) {
     shared = new SharedStudio(
       () => ({ ...state, history }),
       (incoming) => {
         const prior = state,
+          previousLight = displayedLight(),
           { history: recent, ...studio } = incoming;
-        state = Luma.restore(studio);
-        if (JSON.stringify(prior.light) !== JSON.stringify(state.light))
-          draftOwner = null;
-        if (
-          ["mask", "gid", "mode"].some(
-            (key) => prior.light[key] !== state.light[key],
-          )
-        ) {
-          preferGroupA = false;
-          resetOutput();
-        }
         history = recent;
-        if (stepIndex >= state.steps.length) {
-          stepIndex = -1;
-          draft = null;
+        state = Luma.restore(studio);
+        const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+        if (!changed(prior, state)) return;
+        const languageChanged = prior.settings.language !== state.settings.language;
+        if (confirmAction) {
+          const { sceneName, sceneLight } = confirmAction;
+          const targetScene = (studio) => studio.scenes.find((s) => s.name === sceneName);
+          // Deletion depends only on the named scene. A save also captures
+          // the current look, including the sequence and active groups.
+          const lookChanged = sceneLight && ["steps", "groups", "active"].some(
+            (key) => changed(prior[key], state[key]),
+          );
+          if (!sceneName || languageChanged || lookChanged ||
+              changed(targetScene(prior), targetScene(state)))
+            cancel();
         }
-        if (JSON.stringify(state) !== JSON.stringify(prior)) {
-          if ($("dialog").open) cancel();
-          render();
+        const lightChanged = changed(prior.light, state.light);
+        const addressChanged = addressKeys.some(
+          (key) => prior.light[key] !== state.light[key],
+        );
+        if (lightChanged) draftOwner = null;
+        if (addressChanged) {
+          controllerAddress = null;
+          if (!link.direct) resetOutput();
+        }
+        if (stepIndex >= 0 && changed(prior.steps[stepIndex], state.steps[stepIndex])) {
+          // Indexes can be reused after a deletion in another window. Never
+          // bind unsaved changes to the new occupant of the selected slot.
+          stepIndex = -1;
+          if (draft) toast(t(
+            "This step changed elsewhere. Your edits are now a new draft step.",
+            "其他窗口修改了这一步。你的编辑已保留为新步骤草稿。",
+          ));
+        }
+        // Rebuild only when the visible page's structure or language changes.
+        // Another window can update the light many times during one gesture.
+        const editorChanged = prior.settings.continuous !== state.settings.continuous;
+        if (languageChanged) receipt = issue = panelIssue = "";
+        if (languageChanged ||
+            (editorChanged && (page === "timeline" || (page === "lights" && !link.direct))) ||
+            (page === "timeline" && changed(prior.steps, state.steps)) ||
+            (panelView && addressChanged && !link.direct))
+          return render();
+        if (editorChanged && page === "settings")
+          $("s-continuous").checked = state.settings.continuous;
+        if (page === "scenes" && changed(prior.scenes, state.scenes))
+          $("scene-list").innerHTML = sceneCards();
+        if (lightChanged) {
+          reflectLight(previousLight);
+          const mask = $("mask");
+          if (mask && mask.value === String(prior.light.mask))
+            mask.value = state.light.mask;
         }
       },
       (msg) => {
         record(msg);
+        if ($("share")) $("share").checked = shared.sharing;
         if (msg.startsWith("CLI · TX ")) {
           target = null;
           return;
         }
         toast(
-          msg === "Conflict · refreshed"
+          msg.startsWith("Conflict")
             ? t(
                 "Settings changed elsewhere. Showing the latest values.",
                 "其他窗口修改了设置，已显示最新内容。",

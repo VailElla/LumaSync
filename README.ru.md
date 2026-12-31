@@ -8,7 +8,7 @@
 
 Управление постоянным светом для **Windows · Android · iOS · macOS**
 
-**0.1.6** · [Скачать последнюю версию](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.7** · [Скачать последнюю версию](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Установка
 

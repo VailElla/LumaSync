@@ -133,8 +133,12 @@ def check_catalogs(mac, ios):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Artwork checks require Python assertions. Disable Python optimization.")
     if len(sys.argv) == 4 and sys.argv[1] == "--catalogs":
         check_catalogs(Path(sys.argv[2]), Path(sys.argv[3]))
         sys.exit(0)
+    if len(sys.argv) != 1:
+        raise SystemExit("Usage: python3 tests/artwork.py [--catalogs MAC_ASSETS IOS_ASSETS]")
     with TemporaryDirectory() as folder:
         proof(exports(Path(folder)), ROOT / ".build/visual/icons.png")

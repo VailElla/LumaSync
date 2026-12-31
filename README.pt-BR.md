@@ -8,7 +8,7 @@
 
 Controle de luz contínua para **Windows · Android · iOS · macOS**
 
-**0.1.6** · [Baixar a versão mais recente](https://github.com/VailElla/LumaSync/releases/latest)
+**0.1.7** · [Baixar a versão mais recente](https://github.com/VailElla/LumaSync/releases/latest)
 
 ## Instalação
 

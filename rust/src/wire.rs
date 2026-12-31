@@ -71,6 +71,25 @@ pub fn lengths(cmd: u8) -> Result<(usize, usize)> {
         _ => return Err("Unknown bridge command".into()),
     })
 }
+
+fn check_length(cmd: u8, len: usize) -> Result<()> {
+    let (lo, hi) = lengths(cmd)?;
+    if len > 16 || !(lo..=hi).contains(&len) {
+        return Err("Invalid bridge payload length".into());
+    }
+    Ok(())
+}
+
+fn check_payload(cmd: u8, payload: &[u8]) -> Result<()> {
+    check_length(cmd, payload.len())?;
+    match cmd {
+        0xb8 if payload[1] > 1 => Err("Invalid pulse phase".into()),
+        0xb9 if payload[7] > 16 => Err("Invalid timeline length".into()),
+        0xba if !matches!(payload[0], 0..=15 | 0xff) => Err("Invalid broadcast step".into()),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
@@ -85,23 +104,24 @@ impl Scope {
             _ => Err("Choose CRC scope: include or exclude".into()),
         }
     }
+    fn checksum(self, data: &[u8]) -> u8 {
+        maxim(&data[usize::from(self == Self::Exclude)..])
+    }
+    /// Frame raw bytes, including synthetic fixtures. Validate incoming fields on decode.
     pub fn encode(self, cmd: u8, p: &[u8]) -> Result<Vec<u8>> {
-        let (lo, hi) = lengths(cmd)?;
-        if p.len() > 16 || !(lo..=hi).contains(&p.len()) {
-            return Err("Invalid bridge payload length".into());
-        }
-        let mut data = vec![240, cmd, p.len() as u8];
+        check_length(cmd, p.len())?;
+        let mut data = vec![0xf0, cmd, p.len() as u8];
         data.extend_from_slice(p);
-        data.push(maxim(&data[usize::from(self == Self::Exclude)..]));
+        data.push(self.checksum(&data));
         Ok(data)
     }
     pub fn decode(self, frame: &[u8]) -> Result<Packet> {
-        if frame.len() < 2 || frame[0] != 240 {
+        if frame.len() < 2 || frame[0] != 0xf0 {
             return Err("Invalid bridge header".into());
         }
         let cmd = frame[1];
-        lengths(cmd)?;
         if frame.len() == 2 {
+            lengths(cmd)?;
             if cmd > 0xb6 {
                 return Err("Truncated bridge telemetry".into());
             }
@@ -110,10 +130,12 @@ impl Scope {
         if frame.len() != usize::from(frame[2]) + 4 {
             return Err("Length mismatch".into());
         }
-        let payload = &frame[3..frame.len() - 1];
-        if self.encode(cmd, payload)? != frame {
+        let end = frame.len() - 1;
+        let payload = &frame[3..end];
+        if self.checksum(&frame[..end]) != frame[end] {
             return Err("CRC mismatch".into());
         }
+        check_payload(cmd, payload)?;
         Ok(Packet {
             cmd,
             payload: Some(payload.to_vec()),
@@ -122,12 +144,12 @@ impl Scope {
     pub fn host(self, frame: &[u8]) -> Result<(u8, Vec<u8>)> {
         let p = self.decode(frame)?;
         let payload = p.payload.ok_or("ACK is not a request")?;
-        if p.cmd > 182 {
+        if p.cmd > 0xb6 {
             return Err("Expected B0–B6 host command".into());
         }
-        if (p.cmd == 179 && payload[0] > 15)
-            || (p.cmd == 180 && payload[0] > 4)
-            || (p.cmd == 180 && payload.len() == 4 && payload[3] > 16)
+        if (p.cmd == 0xb3 && payload[0] > 15)
+            || (p.cmd == 0xb4 && payload[0] > 4)
+            || (p.cmd == 0xb4 && payload.len() == 4 && payload[3] > 16)
         {
             return Err("Invalid timeline operation or index".into());
         }
@@ -140,9 +162,32 @@ pub struct Packet {
     pub payload: Option<Vec<u8>>,
 }
 impl Packet {
+    fn is_ack(&self) -> bool {
+        matches!(self.cmd, 0xb0..=0xb6) && self.payload.is_none()
+    }
+
+    // Public Packet values may be constructed independently of Scope::decode.
+    fn checked_payload(&self) -> Option<&[u8]> {
+        self.payload
+            .as_deref()
+            .filter(|p| check_payload(self.cmd, p).is_ok())
+    }
+
+    /// A short B6 acknowledgement leaves the status query outstanding.
+    pub fn answers(&self, request: u8) -> bool {
+        match request {
+            0xb0..=0xb5 => self.cmd == request && self.is_ack(),
+            0xb6 => self.cmd == 0xb9 && self.checked_payload().is_some(),
+            _ => false,
+        }
+    }
+
     pub fn web(&self) -> Value {
-        let Some(p) = &self.payload else {
+        if self.is_ack() {
             return json!({"cmd":self.cmd,"ack":true});
+        }
+        let Some(p) = self.checked_payload() else {
+            return json!({"cmd":self.cmd,"payload":self.payload});
         };
         let info = match self.cmd {
             0xb0 => json!({
@@ -170,13 +215,13 @@ impl Packet {
                 "baseDim":p[4], "baseCct":p[5], "flags":p[6], "syncGid":p.get(7)
             }),
             0xb6 => json!({"queryType":p.first()}),
-            184 => {
+            0xb8 => {
                 json!({"fire":p[0],"phase":p[1],"mask":p[2],"gid":p[3],"dim":p[4],"cct":p[5],"pulseMs":u32::from(u16::from_le_bytes([p[6],p[7]]))*5,"mode":p[8]})
             }
-            185 => {
+            0xb9 => {
                 json!({"version":p[0],"enable":p[1],"mask":p[2],"sync":p[3],"timeline":p[4],"preset":p[5],"step":p[6],"count":p[7],"flash":p[8],"focus":p[9],"fires":p[10],"seq":p[11]})
             }
-            186 => {
+            0xba => {
                 json!({"step":p[0],"mask":p[1],"gid":p[2],"mode":p[3],"dim":p[4],"cct":p[5],"hue":u16::from_le_bytes([p[6],p[7]]),"sat":p[8],"fx":p[9],"variant":p[10],"flags":p[11]})
             }
             _ => return json!({"cmd":self.cmd,"payload":p}),
@@ -184,7 +229,7 @@ impl Packet {
         json!({"cmd":self.cmd,"payload":p,"info":info})
     }
     pub fn cli(&self, frame: &[u8]) -> Value {
-        let mut value = json!({"command":hex(&[self.cmd]),"frame":hex(frame),"payload":hex(self.payload.as_deref().unwrap_or_default()),"ack":self.payload.is_none()});
+        let mut value = json!({"command":hex(&[self.cmd]),"frame":hex(frame),"payload":hex(self.payload.as_deref().unwrap_or_default()),"ack":self.is_ack()});
         if let Some(info) = self.web().get("info") {
             value["info"] = info.clone();
         }
@@ -192,13 +237,158 @@ impl Packet {
     }
 }
 
+/// Incoming data only. The caller retains the incomplete suffix on this
+/// connection. Never interpret status or broadcast payloads as panel input.
+pub enum Incoming<'a> {
+    Reply(Packet, &'a [u8]),
+    Panel(crate::direct::Panel, &'a [u8]),
+    Corrupt(String),
+}
+
+fn report_length(cmd: u8) -> Option<usize> {
+    match cmd {
+        0xbe => Some(8),
+        0xb8..=0xba => lengths(cmd).ok().map(|(n, _)| n),
+        _ => None,
+    }
+}
+
+fn partial_report(bytes: &[u8]) -> bool {
+    match bytes {
+        [0xf0] => true,
+        [0xf0, cmd, ..] => report_length(*cmd).is_some_and(|n| {
+            bytes.len() < n + 4 && bytes.get(2).is_none_or(|&size| usize::from(size) == n)
+        }),
+        _ => false,
+    }
+}
+
+/// Offsets in the incomplete suffix retained by one subscription. A report
+/// that crosses a binding or query boundary must still be framed. A sync byte
+/// recovered inside a damaged packet requires a checked frame, never an ACK.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Framer {
+    previous: usize,
+    no_ack: usize,
+}
+
+impl Framer {
+    pub fn incoming<'a>(&mut self, scope: Scope, data: &'a [u8]) -> (Vec<Incoming<'a>>, &'a [u8]) {
+        let mut frames = Vec::new();
+        let mut offset = 0;
+        while offset < data.len() {
+            if data[offset] != 0xf0 {
+                offset += 1;
+                continue;
+            }
+            let rest = &data[offset..];
+            let Some(&cmd) = rest.get(1) else { break };
+            let current = offset >= self.previous;
+            if (0xb0..=0xb6).contains(&cmd) {
+                if current && offset >= self.no_ack {
+                    frames.push(Incoming::Reply(Packet { cmd, payload: None }, &rest[..2]));
+                }
+                offset += 2;
+                continue;
+            }
+            let Some(len) = report_length(cmd) else {
+                offset += 1;
+                continue;
+            };
+            // The command fixes the report size even when LEN is damaged.
+            let Some(frame) = rest.get(..len + 4) else {
+                break;
+            };
+            let valid_length = usize::from(frame[2]) == len;
+            if cmd == 0xbe {
+                // Panel v1 always covers F0, independent of the output CRC scope.
+                if valid_length && maxim(&frame[..11]) == frame[11] {
+                    if current {
+                        if let Ok(event) = panel_fields(frame) {
+                            frames.push(Incoming::Panel(event, frame));
+                        }
+                    }
+                    offset += frame.len();
+                    continue;
+                }
+            } else if valid_length {
+                match scope.decode(frame) {
+                    Ok(packet) => {
+                        if current {
+                            frames.push(Incoming::Reply(packet, frame));
+                        }
+                        offset += frame.len();
+                        continue;
+                    }
+                    // A checked envelope owns its entire payload even when
+                    // individual telemetry fields are outside their ranges.
+                    Err(error) if scope.checksum(&frame[..len + 3]) == frame[len + 3] => {
+                        if current {
+                            frames.push(Incoming::Corrupt(error));
+                        }
+                        offset += frame.len();
+                        continue;
+                    }
+                    Err(_) => {}
+                }
+            }
+
+            if current && valid_length {
+                frames.push(Incoming::Corrupt("CRC mismatch".into()));
+            }
+            self.no_ack = self.no_ack.max(offset + frame.len());
+            offset += (1..frame.len())
+                .find(|&i| partial_report(&frame[i..]))
+                .unwrap_or(frame.len());
+        }
+        self.previous = self.previous.saturating_sub(offset);
+        self.no_ack = self.no_ack.saturating_sub(offset);
+        (frames, &data[offset..])
+    }
+}
+
+pub fn stream(
+    scope: Scope,
+    data: &[u8],
+    panel: bool,
+    request: Option<u8>,
+    mut cursor: Framer,
+) -> Value {
+    let (frames, tail) = cursor.incoming(scope, data);
+    let mut items = Vec::new();
+    let mut answer = None;
+    for frame in frames {
+        match frame {
+            Incoming::Panel(event, bytes) if panel => {
+                items.push(json!({"event":event, "frame":bytes}))
+            }
+            Incoming::Reply(packet, _) if !panel => {
+                if request.is_some_and(|cmd| packet.answers(cmd)) {
+                    answer.get_or_insert(items.len());
+                }
+                items.push(packet.web());
+            }
+            Incoming::Reply(packet, _) if packet.payload.is_some() => {
+                items.push(json!({"report":true}))
+            }
+            Incoming::Corrupt(error) if !panel => items.push(json!({"error":error})),
+            _ => {}
+        }
+    }
+    json!({"items":items, "tail":tail, "answer":answer, "cursor":cursor})
+}
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Simulator {
     pub enable: u8,
     pub mask: u8,
+    pub sync: u8,
+    pub flash: u8,
     pub sequence: u8,
     pub transport: u8,
+    pub preset: u8,
     pub count: u8,
     pub light: String,
     pub color: String,
@@ -208,35 +398,52 @@ pub struct Simulator {
 impl Simulator {
     pub fn exchange(&mut self, scope: Scope, frame: &[u8]) -> Result<Vec<u8>> {
         let (cmd, p) = scope.host(frame)?;
+        if usize::from(self.count) > self.steps.len() {
+            return Err("Invalid simulator timeline length".into());
+        }
         match cmd {
-            176 => {
+            0xb0 => {
                 self.enable = p[0];
                 self.mask = p[1];
+                if let Some(&sync) = p.get(2) {
+                    self.sync = sync;
+                }
+                if let Some(&flash) = p.get(3) {
+                    self.flash = flash;
+                }
             }
-            177 => self.light = hex(&p),
-            178 => self.color = hex(&p),
-            179 => {
+            0xb1 => self.light = hex(&p),
+            0xb2 => self.color = hex(&p),
+            0xb3 => {
                 self.count = self.count.max(p[0] + 1);
                 self.steps[usize::from(p[0])] = hex(&p);
             }
-            180 => self.transport = p[0],
-            181 => self.pulse = hex(&p),
+            0xb4 => {
+                self.transport = p[0];
+                if let Some(&preset) = p.get(1) {
+                    self.preset = preset;
+                }
+                if let Some(&count) = p.get(3) {
+                    self.count = count;
+                }
+            }
+            0xb5 => self.pulse = hex(&p),
             _ => {}
         }
         self.sequence = self.sequence.wrapping_add(1);
-        if cmd == 182 {
+        if cmd == 0xb6 {
             scope.encode(
-                185,
+                0xb9,
                 &[
                     1,
                     self.enable,
                     self.mask,
-                    0,
+                    self.sync,
                     self.transport,
-                    0,
+                    self.preset,
                     0,
                     self.count,
-                    0,
+                    self.flash,
                     0,
                     0,
                     self.sequence,
@@ -302,15 +509,17 @@ pub fn panel_event(frame: &[u8]) -> Result<Value> {
     crate::value(read_panel(frame)?)
 }
 pub fn read_panel(frame: &[u8]) -> Result<crate::direct::Panel> {
-    let [0xf0, 0xbe, 8, 1, model @ 1..=5, seq, group @ 0..=15, on @ 0..=1, dim @ 0..=100, cct @ 18..=100, changed @ 1..=7, crc] =
-        frame
-    else {
-        return Err("Invalid panel event".into());
-    };
-    if maxim(&frame[..11]) != *crc {
+    let panel = panel_fields(frame)?;
+    if maxim(&frame[..11]) != frame[11] {
         return Err("Panel checksum mismatch".into());
     }
-    Ok(crate::direct::Panel {
+    Ok(panel)
+}
+fn panel_fields(frame: &[u8]) -> Result<crate::direct::Panel> {
+    let [0xf0, 0xbe, 8, 1, model, seq, group, on @ 0..=1, dim, cct, changed, _] = frame else {
+        return Err("Invalid panel event".into());
+    };
+    crate::direct::Panel {
         model: *model,
         seq: *seq,
         group: *group,
@@ -318,5 +527,6 @@ pub fn read_panel(frame: &[u8]) -> Result<crate::direct::Panel> {
         dim: *dim,
         cct: *cct,
         changed: *changed,
-    })
+    }
+    .validated()
 }

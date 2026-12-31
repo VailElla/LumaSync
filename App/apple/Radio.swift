@@ -75,7 +75,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   private func resumeConnection(_ manager: CBCentralManager, id: UUID) {
     restoring = nil
-    if selected == nil && !inputOnly {
+    if selected == nil && relay {
       selected = manager.retrievePeripherals(withIdentifiers: [id]).first
     }
     guard let device = selected, session.following else {
@@ -89,9 +89,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       else { centralManager(manager, didConnect: device) }
     case .connecting:
       reconnecting = relay
+      if relay { watchConnection(device) }
     default:
-      if inputOnly { fail("Handheld disconnected") }
-      else { reconnect() }
+      if relay { reconnect() }
+      else { fail(inputOnly ? "Handheld disconnected" : "Bluetooth session ended") }
     }
   }
 
@@ -111,7 +112,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
 
   private func reconnect() {
-    guard session.following, !inputOnly, let selected, let central else { return }
+    guard session.following, relay, !inputOnly, let selected, let central else { return }
     ready = false
     waitingForAck = false
     writer = nil
@@ -121,8 +122,26 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     reconnecting = true
     if selected.state == .disconnected {
       central.connect(selected)
-    } else if selected.state != .connecting {
+      watchConnection(selected)
+    } else if selected.state == .connecting {
+      watchConnection(selected)
+    } else {
       central.cancelPeripheralConnection(selected)
+    }
+  }
+
+  // CoreBluetooth has no connection timeout. A vanished relay can leave
+  // connect pending indefinitely, blocking every later dial change.
+  private func watchConnection(_ device: CBPeripheral) {
+    let ticket = writeTicket
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak device] in
+      guard let self, let device, self.selected === device,
+            self.writeTicket == ticket, self.reconnecting, !self.ready else { return }
+      if device.state == .connecting {
+        self.central?.cancelPeripheralConnection(device)
+      } else if device.state == .disconnected {
+        self.retryConnection()
+      }
     }
   }
 
@@ -132,18 +151,20 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func wake() {
     if ready { drain() }
-    else if restoring == nil, reconnecting, selected?.state == .disconnected {
-      retry?.cancel()
-      retry = nil
+    else if restoring == nil, reconnecting, retry == nil, selected?.state == .disconnected {
       retries.reset()
       reconnect()
     }
   }
 
   private func retryConnection() {
-    guard let delay = retries.nextDelay() else { return }
+    guard retry == nil, let delay = retries.nextDelay() else { return }
+    writeTicket += 1
+    let ticket = writeTicket
     let work = DispatchWorkItem { [weak self] in
-      guard let self, self.reconnecting, self.selected?.state == .disconnected else { return }
+      guard let self, self.writeTicket == ticket, self.reconnecting else { return }
+      self.retry = nil
+      guard self.selected?.state == .disconnected else { return }
       self.reconnect()
     }
     retry = work
@@ -247,8 +268,11 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
 
   private func connected() {
+    guard !ready else { return }
     ready = true
     #if os(iOS)
+    retry?.cancel()
+    retry = nil
     retries.reset()
     reconnecting = false
     if session.following {
@@ -260,14 +284,15 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     emit(["type": "ready", "detected": inspecting, "writeEvents": writer != nil])
   }
 
-  private func receive(_ bytes: Data) {
-    guard !bytes.isEmpty else { return }
+  private func receive(_ data: Data) {
+    guard !data.isEmpty else { return }
+    var bytes = data
     #if os(iOS)
-    if inputOnly { session.input(bytes) }
+    if inputOnly { session.input(data) }
     else if bridge || inspecting {
-      let forward = session.response(bytes)
+      bytes = session.response(data, scope: scope)
       drain()
-      if !forward { return }
+      if bytes.isEmpty { return }
     }
     #endif
     emit(["type": "data", "hex": bytes.map { String(format: "%02X", $0) }.joined(separator: " ")])
@@ -280,7 +305,11 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
 
   func handle(_ body: [String: Any]) {
-    switch body["op"] as? String {
+    let operation = body["op"] as? String
+    if operation != "scan" && operation != "serial" {
+      guard body["connection"] as? Int == connection else { return }
+    }
+    switch operation {
     case "close":
       // Only unsolicited loss emits closed.
       close()
@@ -419,6 +448,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {
     guard manager === central, device === selected else { return }
     #if os(iOS)
+    retry?.cancel()
+    retry = nil
     // Give discovery and the encrypted handshake a bounded portion of
     // the delivery window. A later attempt cannot cancel a newer link.
     if relay && session.following {
@@ -450,6 +481,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     #if os(iOS)
     if relay && session.following {
       if reconnecting {
+        guard retry == nil else { return }
         writeTicket += 1
         writer = nil
         waitingForAck = false
@@ -540,7 +572,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   }
 
   func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-    guard peripheral === selected, characteristic === writer else { return }
+    guard peripheral === selected, characteristic === writer, waitingForAck else { return }
     waitingForAck = false
     #if os(iOS)
     if error != nil && relay && session.following { return reconnect() }

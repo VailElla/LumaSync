@@ -1,21 +1,28 @@
-public struct Settings: Codable, Equatable {
-  public enum TTL: String, Codable { case standard, directEV }
+public struct Settings: Codable, Equatable, Sendable {
+  public enum TTL: String, Codable, Sendable { case standard, directEV }
   public var low = false
   public var overdrive = false
   public var ttl = TTL.standard
+  /// Receiver preference, independent of the transmit protocol.
+  public var standardOnly = false
+  public var useThirdStops = false
   public var modelingEnhancements = true
   public var continuousManagement = false
   public var radioID: Int?
   public var channel: Int?
   public init() {}
-  private enum CodingKeys: CodingKey {
-    case low, overdrive, ttl, modelingEnhancements, continuousManagement, radioID, channel
+  private enum CodingKeys: String, CodingKey {
+    case low, overdrive, ttl, standardOnly
+    case useThirdStops = "third"
+    case modelingEnhancements, continuousManagement, radioID, channel
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     low = try c.decodeIfPresent(Bool.self, forKey: .low) ?? low
     overdrive = try c.decodeIfPresent(Bool.self, forKey: .overdrive) ?? overdrive
     ttl = try c.decodeIfPresent(TTL.self, forKey: .ttl) ?? ttl
+    standardOnly = try c.decodeIfPresent(Bool.self, forKey: .standardOnly) ?? standardOnly
+    useThirdStops = try c.decodeIfPresent(Bool.self, forKey: .useThirdStops) ?? useThirdStops
     modelingEnhancements =
       try c.decodeIfPresent(Bool.self, forKey: .modelingEnhancements) ?? modelingEnhancements
     continuousManagement =
@@ -26,11 +33,13 @@ public struct Settings: Codable, Equatable {
 }
 
 /// Signed tenths below full power. Negative values represent overdrive.
-public struct RangeLimits {
+public struct RangeLimits: Sendable {
   public let standardFloor: UInt8
   public let available: ClosedRange<Int>
   public init?(standardFloor: UInt8, available: ClosedRange<Int>) {
-    guard available.contains(0), available.contains(Int(standardFloor)) else { return nil }
+    guard available.contains(0), available.contains(Int(standardFloor)),
+      available.upperBound <= Int(UInt8.max)
+    else { return nil }
     self.standardFloor = standardFloor
     self.available = available
   }
@@ -43,7 +52,8 @@ public struct RangeLimits {
     return min(bounds.upperBound, max(bounds.lowerBound, level))
   }
 }
-public struct GroupState: Equatable, Codable {
+
+public struct GroupState: Equatable, Codable, Sendable {
   public var enabled: Bool
   public var manual: Int?
   public init(enabled: Bool, manual: Int?) {
@@ -51,7 +61,8 @@ public struct GroupState: Equatable, Codable {
     self.manual = manual
   }
 }
-public struct GroupController {
+
+public struct GroupController: Sendable {
   public private(set) var groups: [String: GroupState] = [:]
   public private(set) var settings: Settings
   public let active: Set<String>
@@ -61,15 +72,20 @@ public struct GroupController {
     self.limits = limits
     self.settings = settings
   }
-  public mutating func update(_ group: String, state: GroupState) {
-    guard active.contains(group) else { return }
+  private func clamped(_ state: GroupState) -> GroupState {
     var next = state
     next.manual = state.manual.map { limits.clamp($0, settings: settings) }
-    groups[group] = next
+    return next
+  }
+  public mutating func update(_ group: String, state: GroupState) {
+    guard active.contains(group) else { return }
+    groups[group] = clamped(state)
   }
   public mutating func apply(_ settings: Settings) {
+    let previous = self.settings
     self.settings = settings
-    for (group, state) in groups { update(group, state: state) }
+    guard previous.low != settings.low || previous.overdrive != settings.overdrive else { return }
+    groups = groups.mapValues(clamped)
   }
   public func output(for group: String, receiver: RangeLimits) -> Int? {
     guard let state = groups[group], state.enabled, let level = state.manual else { return nil }
@@ -82,24 +98,36 @@ public struct PresetStore<Value> {
     case store(Value)
     case delete
   }
+  /// Identity ties a confirmation control to exactly one request, even for repeated taps.
+  public final class Confirmation: Sendable {
+    fileprivate init() {}
+  }
   public private(set) var slots: [Int: Value] = [:]
-  private var pending: (slot: Int, action: Action)?
+  private var pending: (slot: Int, action: Action, confirmation: Confirmation)?
   private let capacity: Int?
   public init(capacity: Int? = nil) { self.capacity = capacity }
-  public mutating func request(_ action: Action, slot: Int) {
-    pending = nil
-    guard slot > 0, slot <= (capacity ?? Int.max) else { return }
-    pending = (slot, action)
+  /// Capture the returned identity when presenting the separate confirmation control.
+  public mutating func request(_ action: Action, slot: Int) -> Confirmation? {
+    cancel()
+    guard slot > 0, slot <= (capacity ?? Int.max) else { return nil }
+    let confirmation = Confirmation()
+    pending = (slot, action, confirmation)
+    return confirmation
   }
   public mutating func cancel() { pending = nil }
   public mutating func selectSlot(_ slot: Int) { if pending?.slot != slot { cancel() } }
-  /// Bind only to the separate confirmation control.
-  public mutating func confirm() {
-    guard let pending else { return }
+  /// Stale confirmations leave any newer request pending.
+  @discardableResult
+  public mutating func confirm(_ confirmation: Confirmation) -> Bool {
+    guard let pending, pending.confirmation === confirmation else { return false }
     cancel()
     switch pending.action {
     case .store(let value): slots[pending.slot] = value
     case .delete: slots.removeValue(forKey: pending.slot)
     }
+    return true
   }
 }
+
+extension PresetStore.Action: Sendable where Value: Sendable {}
+extension PresetStore: Sendable where Value: Sendable {}

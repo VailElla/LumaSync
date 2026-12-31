@@ -37,7 +37,7 @@ globalThis.lumaReady = (async () => {
       }
       receive(group, shot, standardOnly = false) {
         const selected = rust("receive", { shot, standardOnly });
-        if (selected && shot.phase === "main")
+        if (selected && (shot.phase ?? "main") === "main")
           this.history[group] = selected.energy;
         return selected;
       }
@@ -71,18 +71,21 @@ globalThis.lumaReady = (async () => {
         if (!name.trim() || !["save", "delete"].includes(action))
           throw Error("Choose a scene");
         this.#pending = {
+          confirmation: Symbol(),
           name: name.trim(),
           scene: action === "save" ? snapshot(state) : null,
         };
+        return this.#pending.confirmation;
       }
       cancel() {
         this.#pending = null;
       }
-      confirm(state) {
-        const p = this.#pending;
+      confirm(state, confirmation) {
+        if (!this.#pending || this.#pending.confirmation !== confirmation)
+          return false;
+        const { name, scene } = this.#pending;
         this.cancel();
-        if (!p) return false;
-        Object.assign(state, rust("preset", { state, ...p }));
+        Object.assign(state, rust("preset", { state, name, scene }));
         return true;
       }
     }

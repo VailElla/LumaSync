@@ -36,7 +36,7 @@ pub fn evaluate(r: &Value) -> Result<Value> {
             let mut studio: Studio = from(&r["state"])?;
             studio.store(
                 r["name"].as_str().ok_or("Expected a scene name")?,
-                from(&r["scene"])?,
+                from(r.get("scene").ok_or("Missing scene or explicit deletion")?)?,
             )?;
             value(studio)
         }
@@ -72,13 +72,21 @@ pub fn evaluate(r: &Value) -> Result<Value> {
             &data()?,
         )?),
         "panel" => panel_event(&data()?),
+        "stream" => Ok(stream(
+            scope()?,
+            &data()?,
+            from(&r["panel"])?,
+            from(&r["request"])?,
+            from::<Option<Framer>>(&r["cursor"])?.unwrap_or_default(),
+        )),
         "advertisement" => value(
             from::<direct::Output>(&r["output"])?.packet(from(&r["seq"])?, from(&r["intent"])?)?,
         ),
         "mobileAdvertisement" => value(direct::mobile(&data()?)?),
-        "panelChanges" => value(from::<direct::Panel>(&r["panel"])?.commands()),
+        "panelChanges" => value(from::<direct::Panel>(&r["panel"])?.try_commands()?),
         "encode" => value(scope()?.encode(from(&r["cmd"])?, &data()?)?),
         "decode" => Ok(scope()?.decode(&data()?)?.web()),
+        "host" => value(scope()?.host(&data()?)?.0),
         "light" => value(scope()?.encode(177, &light()?.b1())?),
         "color" => value(scope()?.encode(178, &light()?.b2(from(&r["trigger"])?))?),
         "step" => value(scope()?.encode(179, &from::<Step>(&r["step"])?.b3(from(&r["index"])?)?)?),

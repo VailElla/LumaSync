@@ -23,18 +23,6 @@ function installWire() {
   const maxim = (data) => rust("maxim", { data: bytes(data) });
   const xmodem = (data) => rust("xmodem", { data: bytes(data) });
   const modbus = (data) => rust("modbus", { data: bytes(data) });
-  const sizes = {
-    176: 2,
-    177: 6,
-    178: 6,
-    179: 12,
-    180: 1,
-    181: 7,
-    182: 0,
-    184: 9,
-    185: 12,
-    186: 12,
-  };
   class SerialBridgeV1 {
     constructor(scope) {
       if (!["include", "exclude"].includes(scope))
@@ -46,6 +34,9 @@ function installWire() {
     }
     decode(frame) {
       return rust("decode", { scope: this.scope, data: bytes(frame) });
+    }
+    hostCommand(frame) {
+      return rust("host", { scope: this.scope, data: bytes(frame) });
     }
     light(light) {
       return rust("light", { scope: this.scope, light });
@@ -60,56 +51,67 @@ function installWire() {
       return this.encode(180, [integer(op, 0, 4)]);
     }
   }
-  // Incoming bytes only. Host commands return short ACKs. Telemetry is length-framed.
+  // Native serial, WebAssembly and JavaScriptCore use the same Rust framer.
+  // The suffix and its transaction boundaries belong to this subscription.
+  function receive(stream, chunk, scope, panel, request) {
+    const { items, tail, answer, cursor } = rust("stream", {
+      scope, panel, request, cursor: stream.framing, data: stream.queue.concat(bytes(chunk)),
+    });
+    stream.framing = cursor;
+    stream.queue = tail;
+    return { items, reply: items[answer] };
+  }
   class ResponseStream {
     constructor(codec) {
       this.codec = codec;
       this.queue = [];
+      this.framing = {};
     }
     push(chunk) {
-      const results = [];
-      for (const b of bytes(chunk)) {
-        this.queue.push(b);
-        while (this.queue.length) {
-          const [sync, cmd, n] = this.queue;
-          if (sync !== 240 || (cmd != null && sizes[cmd] == null)) {
-            this.queue.shift();
-            continue;
-          }
-          if (cmd == null) break;
-          if (cmd <= 182) {
-            results.push(this.codec.decode(this.queue.splice(0, 2)));
-            continue;
-          }
-          if (n == null) break;
-          if (sizes[cmd] !== n) {
-            this.queue.shift();
-            continue;
-          }
-          if (this.queue.length < n + 4) break;
-          try {
-            results.push(this.codec.decode(this.queue.slice(0, n + 4)));
-            this.queue.splice(0, n + 4);
-          } catch {
-            this.queue.shift();
-            results.push({ error: "CRC mismatch" });
-          }
-        }
-      }
-      return results;
+      return this.read(chunk).items;
+    }
+    begin(cmd) {
+      // Keep framing earlier telemetry, but never count it as a new reply.
+      this.framing.noAck = this.queue.length;
+      if (cmd === 0xb6) this.framing.previous = this.queue.length;
+    }
+    read(chunk, cmd) {
+      return receive(this, chunk, this.codec.scope, false, cmd);
     }
   }
-  // Panel notifications may be fragmented, coalesced or mixed with echoes.
   class PanelInput {
     constructor() {
       this.reset();
     }
     reset(group) {
+      this.queue = [];
+      this.framing = {};
       this.cursor = null;
-      this.progress = 0;
+      this.progress = this.span = 0;
       this.recent = new Map();
       this.latest = new Array(16);
       this.select(group);
+    }
+    // Older snapshots contain [frame key, progress] pairs. An optional
+    // third flag marks a slot where more than one value was observed.
+    history() {
+      return {
+        cursor: this.cursor, progress: this.progress, span: this.span,
+        recent: [...this.recent.values()], latest: this.latest,
+      };
+    }
+    restore({ cursor, progress, span = 0, recent, latest }) {
+      this.reset(this.group);
+      this.cursor = cursor;
+      this.progress = progress;
+      this.span = span;
+      if (latest) this.latest = latest;
+      for (const [key, at, conflict] of recent) {
+        const [, , , , , seq, group] = key.split(",").map(Number);
+        const slot = integer(group, 0, 15) * 256 + integer(seq);
+        const reused = this.recent.delete(slot);
+        this.recent.set(slot, [key, at, !!conflict || reused]);
+      }
     }
     // A new binding does not restart the counter on a connected handheld.
     select(group) {
@@ -119,81 +121,51 @@ function installWire() {
       this.discardPartial();
     }
     discardPartial() {
-      this.queue = [];
+      // Consume the rest of the old packet without forwarding its contents.
+      this.framing.previous = this.queue.length;
     }
-    push(bytes) {
+    push(chunk) {
       const events = [];
-      for (const byte of bytes) {
-        this.queue.push(byte);
-        while (this.queue.length) {
-          const [start, cmd, length] = this.queue;
-          if (start !== 240) {
-            this.queue.shift();
-            continue;
-          }
-          if (cmd == null) break;
-          const size =
-            cmd === 190
-              ? 8
-              : cmd === 184
-                ? 9
-                : cmd === 185 || cmd === 186
-                  ? 12
-                  : null;
-          if (size == null) {
-            this.queue.shift();
-            continue;
-          }
-          if (length == null) break;
-          if (size !== length) {
-            this.queue.shift();
-            continue;
-          }
-          if (this.queue.length < length + 4) break;
-          const frame = this.queue.slice(0, length + 4);
-          if (maxim(frame.slice(0, -1)) !== frame.at(-1)) {
-            this.queue.shift();
-            continue;
-          }
-          this.queue.splice(0, frame.length);
-          if (cmd !== 190) {
-            this.hasReports = true;
-            continue;
-          }
-          let event;
-          try {
-            event = rust("panel", { data: frame });
-          } catch {
-            continue;
-          }
-          // Track every group during preview as well as while following.
-          // A delayed on may arrive after a newer off. It cannot supply
-          // the missing steps needed to prove its own sequence rollover.
-          const step = (event.seq - (this.cursor ?? event.seq)) & 255;
-          const advance = step < 128 ? step : 0;
-          // A gap can reuse a sequence byte without proving a full turn.
-          // Retain distinct frames in arrival order until each ages out.
-          for (const [key, at] of this.recent) {
-            if (this.progress - at < 255) break;
-            this.recent.delete(key);
-          }
-          const key = frame.join(",");
-          if (this.recent.has(key)) continue;
-          const last = this.latest[event.group];
-          if (
-            last?.seq === event.seq &&
-            this.progress + advance - last.at < 256
-          )
-            continue;
-          // A long gap gives no rollover credit. The next adjacent pair
-          // still counts from the newly observed sequence.
-          this.cursor = event.seq;
-          this.progress += advance;
-          this.recent.set(key, this.progress);
-          this.latest[event.group] = { seq: event.seq, at: this.progress };
-          this.observedGroup = event.group;
-          if (event.group === this.group) events.push(event);
+      const { items } = receive(this, chunk, "include", true);
+      for (const { report, event, frame } of items) {
+        if (report) {
+          this.hasReports = true;
+          continue;
         }
+        const step = (event.seq - (this.cursor ?? event.seq)) & 255;
+        if (!step && this.cursor !== null) continue;
+        const advance = step < 128 ? step : 0;
+        const key = frame.join(",");
+        const slot = event.group * 256 + event.seq;
+        const previous = this.recent.get(slot);
+        // A missing event inside a known forward interval can arrive late.
+        // It must not rewind the cursor and earn the same progress again.
+        if (!previous && step >= 128 && 256 - step <= this.span) continue;
+        const last = this.latest[event.group];
+        if (last?.seq === event.seq && this.progress + advance - last.at < 256)
+          continue;
+        let reused = false;
+        if (previous) {
+          const [copy, at, conflict] = previous;
+          const age = this.progress - at;
+          // After an intervening change a different frame can reuse a byte
+          // across a gap. Keep one bounded slot and suppress both copies
+          // until independent progress establishes a new turn.
+          if (age < 255 && (key === copy || conflict)) continue;
+          reused = age + advance < 256;
+        }
+        this.cursor = event.seq;
+        this.span = step < 128 ? Math.min(128, this.span + step) : 0;
+        this.progress += advance;
+        for (const [old, [, at]] of this.recent) {
+          if (this.progress - at < 256) break;
+          this.recent.delete(old);
+        }
+        this.recent.delete(slot);
+        this.recent.set(slot, [key, this.progress, reused]);
+        this.latest[event.group] = { seq: event.seq, at: this.progress };
+        this.observedGroup = event.group;
+        if (event.group === this.group) events.push(event);
       }
       return events;
     }
