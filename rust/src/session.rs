@@ -70,6 +70,8 @@ struct Delivery {
     frame: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     intent: Option<Command>,
+    #[serde(default)]
+    reserved: bool,
     status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     response: Option<String>,
@@ -84,6 +86,26 @@ impl Delivery {
     }
     fn active(&self) -> bool {
         matches!(self.status.as_str(), "queued" | "dispatched" | "written")
+    }
+    fn host_command(&self, scope: Scope) -> Result<u8> {
+        if self.intent.is_some() || self.reserved {
+            return Err("Expected a bridge delivery".into());
+        }
+        let (cmd, _) = scope.host(&parse(&self.frame)?)?;
+        Ok(cmd)
+    }
+    fn valid_direct(&self) -> bool {
+        self.frame.is_empty()
+            && self
+                .intent
+                .is_some_and(|intent| crate::publisher::validate_intent(intent).is_ok())
+    }
+    fn dispatchable(&self, direct: bool, scope: Scope) -> bool {
+        if direct {
+            !self.reserved && self.valid_direct()
+        } else {
+            self.host_command(scope).is_ok()
+        }
     }
 }
 #[derive(Debug, Deserialize)]
@@ -166,14 +188,23 @@ impl Session {
             && bridge.owner == ticket.owner
             && delivery.owner == ticket.owner
             && delivery.id == ticket.id
-            && delivery.intent.is_some()
+            && delivery.valid_direct()
             && delivery.status == "dispatched"
             && now() < end)
             .then_some(end)
     }
     fn reserve(&mut self, request: Reservation) -> Result<Value> {
         let deadline = match &request.ticket {
-            Some(ticket) => self.valid_until(ticket).ok_or("Delivery expired")?,
+            Some(ticket) => {
+                let end = self.valid_until(ticket).ok_or("Delivery expired")?;
+                let delivery = self.delivery.as_mut().ok_or("Delivery expired")?;
+                // Cancellation revokes a publication, never the one-use dispatch.
+                if delivery.reserved {
+                    return Err("Delivery already reserved".into());
+                }
+                delivery.reserved = true;
+                end
+            }
             None => now() + DELIVERY_TTL,
         };
         let seq = self.next_sequence.unwrap_or(request.seed);
@@ -250,6 +281,7 @@ impl Session {
             created: now(),
             frame: hex(frame),
             intent,
+            reserved: false,
             status: "queued".into(),
             response: None,
         };
@@ -281,21 +313,29 @@ impl Session {
         } else {
             req.scope.ok_or("Missing CRC scope")?
         };
-        if self
+        let same_link = self
             .bridge
             .as_ref()
-            .is_some_and(|b| b.direct != req.direct || b.scope != scope)
-        {
-            self.bridge = None;
-            self.expire();
+            .is_some_and(|b| b.direct == req.direct && b.scope == scope);
+        if req.receipt.is_some() {
+            // Receipts can refresh the original connection but cannot reconfigure it.
+            let Some(bridge) = self.bridge.as_mut().filter(|_| same_link) else {
+                return Ok(None);
+            };
+            bridge.updated = now();
+        } else {
+            if self.bridge.is_some() && !same_link {
+                self.bridge = None;
+                self.expire();
+            }
+            self.bridge = Some(Bridge {
+                owner: owner.clone(),
+                scope,
+                detected: req.detected,
+                direct: req.direct,
+                updated: now(),
+            });
         }
-        self.bridge = Some(Bridge {
-            owner: owner.clone(),
-            scope,
-            detected: req.detected,
-            direct: req.direct,
-            updated: now(),
-        });
         if let Some(d) = &mut self.delivery {
             if &d.owner != owner {
                 return Ok(None);
@@ -304,15 +344,17 @@ impl Session {
                 if r.id == d.id && matches!(d.status.as_str(), "dispatched" | "written") {
                     match r.status.as_str() {
                         "failed" => d.status = r.status.clone(),
-                        "advertised" if d.intent.is_some() => d.status = r.status.clone(),
-                        "written" if d.intent.is_none() => d.status = r.status.clone(),
-                        "acknowledged" if d.intent.is_none() => {
+                        "advertised" if req.direct && d.reserved && d.valid_direct() => {
+                            d.status = r.status.clone()
+                        }
+                        "written" if !req.direct => {
+                            d.host_command(scope)?;
+                            d.status = r.status.clone();
+                        }
+                        "acknowledged" if !req.direct => {
                             let bytes = parse(r.response.as_deref().ok_or("Missing reply")?)?;
                             let p = scope.decode(&bytes)?;
-                            let sent = parse(&d.frame)?;
-                            if !(sent.get(1) == Some(&p.cmd) && p.payload.is_none()
-                                || sent.get(1) == Some(&182) && p.cmd == 185 && p.payload.is_some())
-                            {
+                            if !p.answers(d.host_command(scope)?) {
                                 return Err("Unexpected device reply".into());
                             }
                             d.status = r.status.clone();
@@ -323,6 +365,11 @@ impl Session {
                 }
             }
             if d.status == "queued" {
+                // The queued record has crossed the on-disk JSON boundary.
+                if !d.dispatchable(req.direct, scope) {
+                    d.status = "failed".into();
+                    return Ok(None);
+                }
                 d.status = "dispatched".into();
                 let mut report = d.report();
                 report["expiresAt"] = json!(d.created + DELIVERY_TTL);
@@ -373,6 +420,7 @@ impl Session {
         }
         if !req.changes.is_empty() {
             self.history = from(&state["history"])?;
+            let standard_only = self.studio.settings.standard_only;
             self.studio = from(&state)?;
             self.studio.normalize()?;
             if self
@@ -382,6 +430,9 @@ impl Session {
             {
                 return Err("Unknown history group".into());
             }
+            if standard_only != self.studio.settings.standard_only {
+                self.history.clear();
+            }
             self.pending = None;
         }
         for frame in &req.simulate {
@@ -389,7 +440,8 @@ impl Session {
         }
         let delivery = self.poll_bridge(&req)?;
         let changed = !req.changes.is_empty() || !req.simulate.is_empty();
-        let mut response = json!({"revision":self.revision+u64::from(changed),"delivery":delivery});
+        // transact advances the revision only if the normalized snapshot changed.
+        let mut response = json!({"revision":self.revision,"delivery":delivery});
         if changed || req.since != Some(self.revision) {
             response["state"] = self.snapshot()?;
             response["simulator"] = value(&self.mock)?;

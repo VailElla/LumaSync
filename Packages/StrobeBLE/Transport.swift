@@ -3,6 +3,7 @@ public protocol BLECentralTransport {
 }
 
 public protocol LightingTransport {
+  /// B1 uses controller bytes. Zero brightness leaves the power bit independent.
   func setLight(targetMask: UInt8, group: UInt8, on: Bool, dim: UInt8, cct: UInt8, mode: UInt8)
     throws
   func setColor(hue: UInt16, saturation: UInt8, effect: UInt8, variant: UInt8, trigger: Bool) throws
@@ -18,21 +19,20 @@ public struct BridgeAdapter: LightingTransport {
   public func setLight(
     targetMask: UInt8, group: UInt8, on: Bool, dim: UInt8, cct: UInt8, mode: UInt8
   ) throws {
-    try transport.write(
-      codec.encode(
-        .message(command: 0xB1, payload: [targetMask, group, on ? 1 : 0, dim, cct, mode])))
+    let payload: [UInt8] = [targetMask, group, on ? 1 : 0, dim, cct, mode]
+    try transport.write(codec.encodeRequest(command: 0xB1, payload: payload))
   }
   public func setColor(hue: UInt16, saturation: UInt8, effect: UInt8, variant: UInt8, trigger: Bool)
     throws
   {
-    try transport.write(
-      codec.encode(
-        .message(
-          command: 0xB2,
-          payload: [
-            UInt8(truncatingIfNeeded: hue), UInt8(hue >> 8), saturation, effect, variant,
-            trigger ? 1 : 0,
-          ])))
+    // The typed editor accepts degrees. Raw frame construction preserves
+    // both bytes for custom controllers.
+    guard hue <= 360 else { throw SerialBridgeV1.Failure.malformed }
+    let payload: [UInt8] = [
+      UInt8(truncatingIfNeeded: hue), UInt8(hue >> 8), saturation, effect, variant,
+      trigger ? 1 : 0,
+    ]
+    try transport.write(codec.encodeRequest(command: 0xB2, payload: payload))
   }
 }
 

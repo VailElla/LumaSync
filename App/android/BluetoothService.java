@@ -242,7 +242,8 @@ public final class BluetoothService extends Service {
             && !panel.recovery.accepts(req.optInt("panelGeneration"))) {
             // A panel loss can race an already posted change. Release the
             // pending request without taking the independent output offline.
-            radio.emit("discarded");
+            if ("write".equals(op)) radio.emit("discarded", "generation", req.optInt("generation"));
+            else radio.emit("discarded");
             return;
         }
         switch (op) {
@@ -312,6 +313,8 @@ public final class BluetoothService extends Service {
         BluetoothLeAdvertiser advertiser;
         BluetoothGatt gatt;
         BluetoothGattCharacteristic writer, reader;
+        BluetoothGattDescriptor subscription;
+        int generation;
         UUID service, writeID, notifyID;
         boolean beacon, direct, writing, inspecting;
         ScanCallback scan;
@@ -349,6 +352,7 @@ public final class BluetoothService extends Service {
             }
             gatt = null;
             reader = writer = null;
+            subscription = null;
             writing = false;
         }
         void close() {
@@ -439,7 +443,7 @@ public final class BluetoothService extends Service {
         @Override public void cancel(Runnable task) { handler.removeCallbacks(task); }
         @Override public void interrupted() {
             retrying = true;
-            emit("reconnecting");
+            emit("reconnecting", "generation", generation);
             updateService();
         }
         @Override public void exhausted() { error("Disconnected"); }
@@ -459,7 +463,7 @@ public final class BluetoothService extends Service {
         }
         void ready() {
             handler.removeCallbacks(timeout);
-            int generation = recovery.ready();
+            generation = recovery.ready();
             if (wake != null && wake.isHeld()) wake.release();
             retrying = false;
             emit("ready", "detected", inspecting, "generation", generation, "writeEvents", true);
@@ -481,6 +485,7 @@ public final class BluetoothService extends Service {
         }
         @Override public void onServicesDiscovered(BluetoothGatt g,int status) {
             withGatt(g,()->{
+                if (recovery.subscribed() || subscription != null) return;
                 if (status != 0) { lost(); return; }
                 if (inspecting) {
                     service=UUID.fromString("0000fec0-0000-1000-8000-00805f9b34fb");
@@ -508,7 +513,10 @@ public final class BluetoothService extends Service {
                 }
                 if (notifyID==null) {ready();return;}
                 reader=svc.getCharacteristic(notifyID);
-                if (reader==null || !g.setCharacteristicNotification(reader,true)) {lost();return;}
+                int supported = BluetoothGattCharacteristic.PROPERTY_NOTIFY
+                    | BluetoothGattCharacteristic.PROPERTY_INDICATE;
+                if (reader == null || (reader.getProperties() & supported) == 0
+                    || !g.setCharacteristicNotification(reader, true)) { lost(); return; }
                 BluetoothGattDescriptor cccd=reader.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"));
                 if (cccd==null) {
                     if (retrying) lost(); else error("Notification descriptor missing");
@@ -516,21 +524,27 @@ public final class BluetoothService extends Service {
                 }
                 cccd.setValue((reader.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0 ?
                     BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:BluetoothGattDescriptor.ENABLE_INDICATION_VALUE);
+                subscription = cccd;
                 if (!g.writeDescriptor(cccd)) lost();
             });
         }
         @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status) {
-            withGatt(g,()->{if(status==0) ready();else lost();});
+            withGatt(g, () -> {
+                if (subscription == null || d != subscription) return;
+                subscription = null;
+                if (status == 0) ready(); else lost();
+            });
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c) {
-            byte[] data=c.getValue().clone();
-            onCharacteristicChanged(g, c, data);
+            onCharacteristicChanged(g, c, c.getValue());
         }
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data) {
+            if (data == null || data.length == 0) return;
+            byte[] notification = data.clone();
             withGatt(g, () -> {
                 if (c != reader || !recovery.subscribed()) return;
                 awake(10000);
-                emit("data", "hex", hex(data));
+                emit("data", "generation", generation, "hex", hex(notification));
             });
         }
         void write(byte[] data) {
@@ -543,7 +557,11 @@ public final class BluetoothService extends Service {
             if (!writing) lost();
         }
         @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status) {
-            withGatt(g,()->{writing=false;if(status!=0)lost();else emit("written");});
+            withGatt(g, () -> {
+                if (!writing || c != writer || !recovery.subscribed()) return;
+                writing = false;
+                if (status != 0) lost(); else emit("written", "generation", generation);
+            });
         }
         // Match the Windows publisher and relay. The complete AD element
         // includes a four-byte header before the manufacturer payload.

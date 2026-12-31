@@ -16,7 +16,7 @@ const first = "F0BE080102010A01282B048B";
 const second = "F0BE080102020A01342A023A";
 const off = "F0BE080102030A000541016C";
 
-async function studio(t) {
+async function studio(t, { choose = true } = {}) {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
     locale: "zh-CN",
@@ -85,8 +85,10 @@ async function studio(t) {
     await control("follow").waitFor();
   };
   await click("discover");
-  await click("choose-0");
-  await control("query").waitFor();
+  if (choose) {
+    await click("choose-0");
+    await control("query").waitFor();
+  }
   return { page, click, control, emit, writes, status, query, handheld };
 }
 
@@ -618,4 +620,204 @@ test("offline art resolves in wide and compact layouts under both appearances", 
       assert.deepEqual(style, { scheme: colorScheme, favicon: true, illustration: true, overflow: false });
     }
   }
+});
+
+test("a reply unlocks controls rebuilt while applying, without losing the new edit", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.click("light");
+  const apply = ui.control("light");
+  assert.ok(await apply.isDisabled());
+  await ui.click("scenes");
+  await ui.click("lights");
+  assert.ok(await apply.isDisabled());
+  await ui.page.locator("#panel details summary").first().click();
+  const gid = ui.page.locator("#l-gid");
+  await gid.fill("12");
+  await ui.emit("light", "F0B1");
+  assert.ok(await apply.isEnabled());
+  assert.ok(await ui.page.locator("#feedback").isHidden());
+  assert.ok(await gid.isVisible());
+  assert.equal(await gid.inputValue(), "12");
+  await ui.click("light");
+  assert.equal((await ui.writes()).at(-1)[4], 12);
+  await ui.emit("light", "F0B1");
+});
+
+test("changing the output cancels an apply waiting for a preview, even after returning to the same group", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  const slider = ui.page.locator("#l-dim");
+  await slider.fill("31");
+  await ui.click("light");
+  assert.equal((await ui.writes()).length, 2);
+  await ui.page.locator("#panel details summary").first().click();
+  const gid = ui.page.locator("#l-gid");
+  for (const group of ["11", "10"]) {
+    await gid.fill(group);
+    await gid.press("Tab");
+  }
+  await slider.fill("68");
+  await ui.emit("light", "F0B1");
+  await ui.page.waitForFunction(() => writes.length === 3);
+  assert.deepEqual((await ui.writes())[2].slice(3, 7), [64, 10, 0, 68]);
+  await ui.emit("light", "F0B1");
+  assert.ok(await ui.control("light").isEnabled());
+});
+
+test("an invalid output cannot be used to start a handheld binding", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.page.locator("#panel details summary").first().click();
+  const gid = ui.page.locator("#l-gid");
+  await gid.fill("256");
+  await ui.click("handheld");
+  assert.ok(await gid.isVisible());
+  assert.match(await ui.page.locator("#toast").textContent(), /检查/);
+  await gid.fill("12");
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.emit("panel", first);
+  assert.deepEqual((await ui.writes())[1].slice(3, 5), [64, 12]);
+  await ui.emit("light", "F0B1");
+});
+
+test("a late status query unlocks the already open editor and applies the detected scale", async (t) => {
+  const ui = await studio(t);
+  await ui.click("settings");
+  await ui.page.locator("#s-continuous").check();
+  await ui.click("devices");
+  await ui.click("query");
+  await ui.click("lights");
+  assert.equal(await ui.control("light").count(), 0);
+  await ui.page.locator("#l-dim").fill("47");
+  assert.equal((await ui.writes()).length, 1);
+  await ui.status();
+  assert.ok(await ui.control("light").isVisible());
+  assert.equal(await ui.page.locator("#l-dim").getAttribute("max"), "100");
+  assert.equal(await ui.page.locator("#out-l-cct").textContent(), "4600 K");
+  assert.equal(await ui.page.locator("#l-gid").inputValue(), "10");
+  await ui.click("light");
+  assert.deepEqual((await ui.writes())[1].slice(3, 9), [64, 10, 0, 47, 46, 1]);
+  await ui.emit("light", "F0B1");
+});
+
+test("a delayed status reply cannot silently replace an unfinished address with group A", async (t) => {
+  const ui = await studio(t);
+  await ui.click("query");
+  await ui.click("lights");
+  await ui.click("enable");
+  await ui.page.locator("#panel details summary").first().click();
+  const group = ui.page.locator("#l-gid");
+  await group.fill("256");
+  await ui.status();
+  await ui.control("light").waitFor();
+  assert.equal(await group.inputValue(), "256");
+  assert.ok(await group.evaluate((el) => el === document.activeElement));
+  await ui.page.locator("#l-dim").fill("55");
+  await ui.click("light");
+  assert.equal((await ui.writes()).length, 1);
+  await group.fill("12");
+  await ui.click("light");
+  assert.deepEqual((await ui.writes()).at(-1).slice(3, 5), [64, 12]);
+  await ui.emit("light", "F0B1");
+});
+
+test("a group typed just before a status reply is committed when the user leaves the field", async (t) => {
+  const ui = await studio(t);
+  await ui.click("query");
+  await ui.click("lights");
+  await ui.click("enable");
+  await ui.page.locator("#panel details summary").first().click();
+  const group = ui.page.locator("#l-gid");
+  await group.fill("13");
+  await ui.status();
+  await ui.control("light").waitFor();
+  assert.equal(await group.inputValue(), "13");
+  await group.press("Tab");
+  await ui.page.locator("#l-dim").fill("59");
+  await ui.page.waitForFunction(() => writes.length === 2);
+  assert.deepEqual((await ui.writes())[1].slice(3, 7), [64, 13, 0, 59]);
+  await ui.emit("light", "F0B1");
+});
+
+test("a controller receipt updates a new sequence step only until editing begins", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.handheld();
+  await ui.click("follow");
+  await ui.click("timeline");
+  const dim = ui.page.locator("#out-st-dim");
+  await ui.emit("panel", first);
+  assert.equal(await dim.textContent(), "0%");
+  await ui.emit("light", "F0B1");
+  assert.equal(await dim.textContent(), "40%");
+  assert.equal(await ui.page.locator("#out-st-cct").textContent(), "4300 K");
+  await ui.page.locator("#st-seconds").fill("2.5");
+  await ui.emit("panel", off);
+  await ui.emit("light", "F0B1");
+  assert.equal(await dim.textContent(), "40%");
+  await ui.click("save-step");
+  const { light, steps: [step] } = await ui.page.evaluate(() =>
+    JSON.parse(localStorage.getItem("lumasync.studio.v1")));
+  assert.deepEqual([step.on, step.dim, step.cct, step.ms], [true, 40, 43, 2500]);
+  assert.deepEqual([light.on, light.dim, light.cct], [false, 5, 65]);
+  assert.equal((await ui.writes()).length, 3);
+});
+
+test("invalid output fields block both previews and manual sends to the old group", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("adjust");
+  await ui.page.locator("#panel details summary").first().click();
+  const gid = ui.page.locator("#l-gid");
+  for (const value of ["", "-1", "256", "2.5"]) {
+    await gid.fill(value);
+    await ui.page.locator("#l-dim").fill("33");
+    await ui.click("light");
+    assert.equal((await ui.writes()).length, 1);
+    assert.match(await ui.page.locator("#toast").textContent(), /检查/);
+  }
+  await gid.fill("0");
+  await ui.page.locator("#l-dim").fill("35");
+  await ui.page.waitForFunction(() => writes.length === 2);
+  assert.deepEqual((await ui.writes())[1].slice(3, 5), [64, 0]);
+  await ui.emit("light", "F0B1");
+});
+
+test("switching language updates the existing log and stopping follow clears its listening message", async (t) => {
+  const ui = await studio(t);
+  await ui.query();
+  await ui.click("settings");
+  await ui.page.locator("#s-language").click();
+  await ui.page.locator('#picker button[value="en"]').click();
+  await ui.click("devices");
+  assert.equal(await ui.page.locator("#monitor summary").textContent(), "Connection log");
+  await ui.handheld();
+  await ui.click("follow");
+  assert.match(await ui.page.locator("#feedback").textContent(), /Listening/);
+  await ui.click("follow");
+  assert.ok(await ui.page.locator("#feedback").isHidden());
+});
+
+test("updating discovery results preserves focus and a tap already in progress", async (t) => {
+  const ui = await studio(t, { choose: false });
+  const desk = ui.control("choose-0");
+  const found = (id) => ui.page.evaluate((id) => {
+    lumaEvent({ type: "found", channel: "light", id, name: "Light " + id });
+  }, id);
+  await desk.focus();
+  await found(1);
+  assert.ok(await desk.evaluate((button) => button === document.activeElement));
+  await desk.hover();
+  await ui.page.mouse.down();
+  await found(2);
+  await ui.page.mouse.up();
+  assert.ok(await ui.control("query").isVisible());
+  assert.equal(await ui.page.locator("#panel h2").first().textContent(), "Desk");
+  assert.deepEqual(await ui.writes(), []);
 });

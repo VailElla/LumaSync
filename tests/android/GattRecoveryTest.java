@@ -48,6 +48,7 @@ public final class GattRecoveryTest implements GattRecovery.Driver {
         panel.recovery.lost(); // Service discovery timed out.
         panel.advance(2000);
         int recovered = panel.recovery.ready(); // CCCD accepted. Reset backoff.
+        assert panel.recovery.ready() == recovered; // Duplicate completion is not a new link.
         assert panel.recovery.subscribed();
         assert panel.recovery.accepts(recovered) && !panel.recovery.accepts(original);
         assert light.recovery.accepts(output);

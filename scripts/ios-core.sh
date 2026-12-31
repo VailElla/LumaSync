@@ -3,10 +3,15 @@
 # The background callback cannot wait for a suspended web content process.
 set -euo pipefail
 [[ "$PLATFORM_NAME" == iphone* ]] || exit 0
-export PATH="$HOME/.cargo/bin:$PATH"
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$HOME/.cargo/bin:$PATH"
 cd "$SRCROOT/../../rust"
 export CARGO_TARGET_DIR="$PROJECT_TEMP_DIR/ios-core"
-export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$PWD=/source"
+# Cargo accepts unit-separated arguments, preserving spaces in Xcode paths.
+CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home"$'\x1f'"--remap-path-prefix=$PWD=/source"
+CARGO_ENCODED_RUSTFLAGS+=$'\x1f'"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+CARGO_ENCODED_RUSTFLAGS+=$'\x1f'"--remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
+export CARGO_ENCODED_RUSTFLAGS
+: "${ARCHS:?No iOS build architectures selected}"
 libraries=()
 for arch in $ARCHS; do
   case "$PLATFORM_NAME:$arch" in

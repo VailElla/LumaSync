@@ -777,6 +777,25 @@ test("changing the lamp during a pending trial leaves the new group ready for pa
   await ui.ack();
 });
 
+test("late power and apply results cannot report a lost connection on another lamp", async (t) => {
+  const ui = await client(t, false, "en-US");
+  await ui.pair();
+  await ui.hold();
+  await ui.click("direct-on");
+  await ui.sent(3);
+  await ui.click("direct-apply");
+  await ui.click("devices");
+  await ui.page.locator("#lamp-options > summary").click();
+  const group = ui.page.locator("#lamp-group");
+  await group.fill("2");
+  await group.press("Tab");
+  await ui.ack();
+  assert.equal((await ui.packets()).length, 3);
+  assert.ok(await ui.page.locator("#toast").isHidden());
+  assert.ok(await ui.page.locator("#feedback").isHidden());
+  assert.ok(await ui.control("direct-pair").isEnabled());
+});
+
 for (const relay of [false, true]) {
   test(
     (relay ? "Relay" : "Local") +
@@ -953,6 +972,50 @@ test("iOS hands the route to the app and never sends buffered input twice", asyn
   await ui.click("follow");
   assert.deepEqual(await ui.packets(), []);
   assert.deepEqual(await ui.page.evaluate(() => requests.map((r) => r.op)), ["resume", "stop"]);
+});
+
+test("a resumed iOS controller uses the bound output for both the editor and manual writes", async (t) => {
+  const ui = await client(t, true, "en-US", "", true);
+  await ui.page.evaluate(async () => {
+    await lumaReady;
+    lumaEvent({
+      type: "resumed", panelConnection: 3, connection: 4,
+      route: {
+        panelGroup: 10, direct: false, scope: "include", replies: true,
+        detected: true, status: { count: 0 }, output: { mask: 64, gid: 11, mode: 1 },
+      },
+    });
+  });
+  await ui.click("adjust");
+  const address = await ui.page.evaluate(() =>
+    ["mask", "gid", "mode"].map((key) => Number(document.getElementById("l-" + key).value)));
+  assert.deepEqual(address, [64, 11, 1]);
+  assert.deepEqual(await ui.packets(), []);
+  await ui.click("light");
+  assert.deepEqual((await ui.sent(1))[0].slice(3, 9), [64, 11, 0, 0, 46, 1]);
+  await ui.page.evaluate(() => {
+    lumaEvent({ type: "written", connection: 4 });
+    lumaEvent({ type: "data", connection: 4, hex: "F0B1" });
+  });
+  assert.ok(await ui.control("light").isEnabled());
+});
+
+test("direct dial input refreshes an untouched new step and leaves saved steps alone", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("timeline");
+  const brightness = ui.page.locator("#st-dim");
+  assert.equal(await brightness.inputValue(), "5");
+  await ui.send(dim);
+  assert.equal(await brightness.inputValue(), "52");
+  assert.equal(await ui.page.locator("#out-st-dim").textContent(), "52");
+  await ui.click("save-step");
+  await ui.send(temp);
+  assert.equal(await ui.page.locator("#st-cct").inputValue(), "46");
+  await ui.click("new-step");
+  assert.equal(await ui.page.locator("#st-cct").inputValue(), "43");
+  await ui.sent(4);
 });
 
 test("iOS relay expiry rejects only its own request and keeps following", async (t) => {
@@ -1147,6 +1210,53 @@ test("dragging temperature with the pointer down sends paced previews and commit
   assert.equal(packets[2][17], 100);
 });
 
+test("a dial edit invalidates an older scene snapshot without removing the typed name", async (t) => {
+  const ui = await client(t);
+  await ui.pair();
+  await ui.follow();
+  await ui.click("scenes");
+  const name = ui.page.locator("#scene");
+  await name.fill("Reading");
+  await ui.click("save");
+  await ui.send(dim);
+  assert.ok(await ui.page.locator("#dialog").isHidden());
+  assert.equal(await name.inputValue(), "Reading");
+  assert.equal(await ui.control("load-0").count(), 0);
+  await ui.click("save");
+  await ui.page.locator("#confirm").click();
+  await ui.click("replace-0");
+  await ui.send(temp);
+  assert.ok(await ui.page.locator("#dialog").isHidden());
+  await ui.click("load-0");
+  assert.equal(await ui.page.locator("#l-dim").inputValue(), "52");
+  assert.equal(await ui.page.locator("#l-cct").inputValue(), "46");
+});
+
+test("loading a direct scene drops queued previews without losing the next adjustment", async (t) => {
+  const ui = await client(t, false, "en-US");
+  await ui.pair();
+  await ui.click("scenes");
+  await ui.page.locator("#scene").fill("Reading");
+  await ui.click("save");
+  await ui.page.locator("#confirm").click();
+  await ui.click("lights");
+  await ui.hold();
+  const slider = ui.page.locator("#l-dim");
+  await slider.fill("30");
+  await ui.sent(3);
+  await slider.fill("80");
+  await ui.click("scenes");
+  await ui.click("load-0");
+  assert.equal(await slider.inputValue(), "5");
+  await ui.page.locator("#l-cct").fill("56");
+  await ui.ack();
+  const packets = await ui.sent(4);
+  assert.deepEqual(packets.slice(2).map((p) => p[14]), [67, 70]);
+  await ui.ack();
+  assert.ok(await ui.page.locator("#toast").filter({ hasText: "Draft loaded" }).isVisible());
+  assert.equal(await slider.inputValue(), "5");
+});
+
 test("a release cannot replay a slider preview superseded by handheld power-off", async (t) => {
   const ui = await client(t);
   await ui.pair();
@@ -1195,4 +1305,176 @@ test("previews respect 50 ms and a distinct release value bypasses the delay", a
   await edit(0, "change");
   await clock.runFor(100);
   assert.deepEqual(await levels(), [1, 20, 0]);
+});
+
+test("a slow relay status cannot undo a newer start or close the language picker", async (t) => {
+  const { page, click, control } = await client(t, false, "en-US", "mac");
+  await control("direct").waitFor();
+  await page.evaluate(() => {
+    const bridge = window.webkit.messageHandlers.broadcast;
+    const post = bridge.postMessage;
+    window.starts = 0;
+    bridge.postMessage = async (request) => {
+      if (request.op === "status")
+        return new Promise((resolve) => { window.oldStatus = () => resolve({ relay: false }); });
+      if (request.op === "start") {
+        window.starts++;
+        await new Promise((resolve) => { window.started = resolve; });
+      }
+      return post(request);
+    };
+  });
+  await click("settings");
+  await click("direct-relay");
+  const relay = control("direct-relay");
+  await relay.evaluate((button) => button.click());
+  assert.equal(await page.evaluate(() => starts), 1);
+  assert.ok(await relay.isDisabled());
+  await page.locator("#s-language").click();
+  await page.evaluate(() => started());
+  await page.getByText("Stop relay", { exact: true }).waitFor();
+  await page.evaluate(() => oldStatus());
+  assert.equal(await relay.textContent(), "Stop relay");
+  assert.ok(await page.locator("#picker").isVisible());
+  await page.keyboard.press("Escape");
+  assert.ok(await relay.isEnabled());
+});
+
+test("a disconnected output cancels its pending desktop sharing decision", async (t) => {
+  const { page, pair, click, open } = await client(t, false, "en-US", "mac");
+  await pair();
+  await click("devices");
+  await page.locator("#bridge-options summary").click();
+  await page.locator("#share").click();
+  assert.ok(await page.locator("#dialog").isVisible());
+  await page.evaluate(() => {
+    const { connection } = requests.find((r) => r.op === "open");
+    lumaEvent({ type: "closed", connection });
+  });
+  assert.ok(await page.locator("#dialog").isHidden());
+  await open();
+  await page.locator("#bridge-options summary").click();
+  assert.ok(!(await page.locator("#share").isChecked()));
+});
+
+test("restoring a cached desktop page cannot reopen a lamp with its old sharing consent", async (t) => {
+  const { page, pair, click, open } = await client(t, false, "en-US", "mac");
+  await pair();
+  await click("devices");
+  await page.locator("#bridge-options summary").click();
+  await page.locator("#share").click();
+  await page.locator("#confirm").click();
+  assert.ok(await page.locator("#share").isChecked());
+  await page.locator("#lamp-options summary").click();
+  await click("direct-forget");
+  await page.evaluate(() => {
+    for (const event of ["pagehide", "pageshow"])
+      window.dispatchEvent(new PageTransitionEvent(event, { persisted: true }));
+  });
+  assert.ok(await page.locator("#dialog").isHidden());
+  assert.equal(await page.locator("#connection").textContent(), "Disconnected");
+  await open();
+  assert.equal(await page.locator("#share").isChecked(), false);
+});
+
+test("invalid lamp group input cannot pair the previously selected group", async (t) => {
+  const ui = await client(t);
+  await ui.open();
+  await ui.page.locator("#lamp-options summary").click();
+  const group = ui.page.locator("#lamp-group");
+  await group.fill("256");
+  await ui.click("direct-pair");
+  assert.equal((await ui.packets()).length, 0);
+  assert.match(await ui.page.locator("#toast").textContent(), /检查/);
+  await group.fill("0");
+  await group.press("Tab");
+  await ui.click("direct-pair");
+  assert.equal((await ui.sent(1))[0][18], 0);
+});
+
+test("scene cards show the same clamped brightness and temperature as the active lamp", async (t) => {
+  const ui = await client(t, false, "en-US");
+  await ui.click("lights");
+  await ui.click("enable");
+  await ui.page.locator("#l-dim").fill("255");
+  await ui.page.locator("#l-cct").fill("0");
+  await ui.click("scenes");
+  await ui.page.locator("#scene").fill("Raw");
+  await ui.click("save");
+  await ui.page.locator("#confirm").click();
+  const card = ui.page.locator("#panel .grid .note");
+  assert.match(await card.textContent(), /255 · Temperature 0 ·/);
+  await ui.click("devices");
+  await ui.pair();
+  await ui.click("scenes");
+  assert.match(await card.textContent(), /100% · Temperature 4600 K/);
+  await ui.click("load-0");
+  assert.equal(await ui.page.locator("#out-l-dim").textContent(), "100%");
+  assert.equal(await ui.page.locator("#out-l-cct").textContent(), "4600 K");
+  assert.equal((await ui.packets()).length, 2);
+});
+
+test("a failed lamp group change cannot transfer trial confirmation to an untested group", async (t) => {
+  const ui = await client(t, false, "en-US");
+  await ui.open();
+  await ui.click("direct-pair");
+  await ui.click("direct-test");
+  await ui.control("direct-save").waitFor();
+  await ui.page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (...args) {
+      Storage.prototype.setItem = set;
+      throw new DOMException("Quota exceeded");
+    };
+  });
+  await ui.page.locator("#lamp-options summary").click();
+  await ui.page.locator("#lamp-group").fill("3");
+  await ui.page.locator("#lamp-group").press("Tab");
+  assert.match(await ui.page.locator("#toast").textContent(), /local storage/);
+  await ui.click("devices");
+  assert.equal(await ui.page.locator("#lamp-group").inputValue(), "1");
+  assert.equal(await ui.control("direct-save").count(), 0);
+  await ui.page.locator("#lamp-options summary").click();
+  await ui.page.locator("#lamp-group").fill("3");
+  await ui.page.locator("#lamp-group").press("Tab");
+  assert.equal(await ui.control("direct-save").count(), 0);
+  assert.equal((await ui.packets()).length, 2);
+});
+
+test("a failed relay start restores the localized control for an explicit retry", async (t) => {
+  const ui = await client(t, false, "zh-CN", "mac");
+  await ui.click("settings");
+  await ui.page.evaluate(() => {
+    const bridge = window.webkit.messageHandlers.broadcast;
+    const post = bridge.postMessage;
+    bridge.postMessage = async (request) => {
+      if (request.op === "start") {
+        bridge.postMessage = post;
+        throw Error("Relay unavailable");
+      }
+      return post(request);
+    };
+  });
+  await ui.click("direct-relay");
+  const relay = ui.control("direct-relay");
+  assert.equal(await relay.textContent(), "开启蓝牙中继");
+  assert.ok(await relay.isEnabled());
+  assert.match(await ui.page.locator("#toast").textContent(), /蓝牙/);
+  await relay.click();
+  await ui.page.getByText("关闭蓝牙中继", { exact: true }).waitFor();
+});
+
+test("leaving pairing while a trial completes keeps the settings picker open", async (t) => {
+  const ui = await client(t);
+  await ui.open();
+  await ui.hold();
+  await ui.click("direct-pair");
+  await ui.sent(1);
+  await ui.click("settings");
+  await ui.page.locator("#s-language").click();
+  await ui.ack();
+  assert.ok(await ui.page.locator("#picker").isVisible());
+  await ui.page.keyboard.press("Escape");
+  await ui.click("devices");
+  assert.ok(await ui.control("direct-test").isEnabled());
 });

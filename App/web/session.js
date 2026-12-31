@@ -60,7 +60,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.sync(), ms);
     }
-    save() {
+    save(onStored) {
+      // Several edits can share one transaction. Only the latest requested
+      // confirmation should be displayed, and only for its own response.
+      if (onStored) this.onStored = onStored;
       // A sustained sweep must not keep deferring the sharing heartbeat.
       if (this.changed) return;
       this.changed = true;
@@ -92,8 +95,9 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     deliver(d, owner) {
       const codec = this.link.codec;
+      const current = () => this.owner === owner && this.link.codec === codec;
       const receipt = (status, response) => {
-        if (this.owner !== owner || this.link.codec !== codec) return;
+        if (!current()) return;
         this.receipt = { id: d.id, status, response };
         this.schedule(0);
       };
@@ -105,6 +109,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.broadcast(d.intent, { owner, id: d.id }, d.expiresAt).then(
           () => receipt("advertised"),
           (e) => {
+            if (!current()) return;
             receipt("failed");
             this.report(e.message);
           },
@@ -126,6 +131,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             );
           },
           (e) => {
+            if (!current()) return;
             if (e.message !== "No controller reply") receipt("failed");
             this.report(e.message);
           },
@@ -139,6 +145,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       }
       this.busy = true;
       this.changed = false;
+      const onStored = this.onStored;
       const start = copy(this.read());
       const req = {
         since: this.revision,
@@ -182,6 +189,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           }
           if (!same(current, r.state)) this.replace(r.state);
         }
+        if (onStored && onStored === this.onStored) {
+          this.onStored = null;
+          onStored(this.base);
+        }
         if (
           r.delivery &&
           owner &&
@@ -195,7 +206,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         // Never automatically replay a hardware write or stale change.
         this.base = null;
         this.revision = undefined;
-        if (this.error !== e.message) this.report(e.message);
+        if (this.onStored || this.error !== e.message) this.report(e.message);
+        this.onStored = null;
         this.error = e.message;
       } finally {
         this.busy = false;

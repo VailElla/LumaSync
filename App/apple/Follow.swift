@@ -156,9 +156,10 @@ final class MobileSession {
     defer { reportReceipt() }
     return engine.writeEvent()
   }
-  func response(_ data: Data) -> Bool {
+  func response(_ data: Data, scope: String) -> Data {
     defer { reportReceipt() }
-    return engine.call("response", Array(data))?.toBool() == true
+    let packets = engine.call("response", Array(data), scope)?.toArray() as? [UInt8]
+    return Data(packets ?? [])
   }
   private func reportReceipt() {
     guard let receipt = engine.call("takeReceipt"), receipt.isObject,

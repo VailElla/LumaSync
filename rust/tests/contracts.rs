@@ -4,7 +4,9 @@
 use lumasync::{
     domain::{effective, manual, Group, Limits, Mode, Phase, Scene, Settings, Shot, Studio},
     evaluate,
-    wire::{hex, lengths, maxim, modbus, parse, profile, property, xmodem, Scope, Simulator},
+    wire::{
+        hex, lengths, maxim, modbus, parse, profile, property, xmodem, Packet, Scope, Simulator,
+    },
 };
 use serde_json::{json, Value};
 
@@ -263,6 +265,7 @@ fn preset_operations_keep_snapshots_separate_from_preferences_and_live_edits() {
     assert_eq!(state["light"], original["light"]);
     assert_eq!(state["settings"], original["settings"]);
     assert!(evaluate(&json!({"op":"normalize","state":{"scenes":[first,first]}})).is_err());
+    assert!(evaluate(&json!({"op":"preset","state":state,"name":"Studio"})).is_err());
     for name in ["夜景", "Studio"] {
         state = request(json!({"op":"preset","state":state,"name":name,"scene":null}));
         assert!(evaluate(&json!({"op":"preset","state":state,"name":name,"scene":null})).is_err());
@@ -563,7 +566,7 @@ fn simulator_tracks_host_writes_answers_queries_and_wraps_sequence() {
         let result = request(json!({"op":"exchange","scope":scope,"simulator":sim,"data":query}));
         assert_eq!(
             result["reply"],
-            json!(frame(scope, 0xb9, &[1, 7, 5, 0, 4, 0, 0, 16, 0, 0, 0, 0]))
+            json!(frame(scope, 0xb9, &[1, 7, 5, 0, 4, 1, 0, 16, 0, 0, 0, 0]))
         );
         assert_eq!(result["simulator"]["sequence"], 0);
         assert_eq!(result["simulator"]["steps"], json!(sim.steps));
@@ -593,6 +596,62 @@ fn simulator_rejects_invalid_requests_before_any_mutation() {
     ] {
         assert!(sim.exchange(scope, &bytes).is_err());
         assert_eq!(json!(sim), before);
+    }
+}
+
+#[test]
+fn status_reflects_explicit_optional_fields_across_simulator_snapshots() {
+    for scope in [Scope::Include, Scope::Exclude] {
+        let mut simulator = json!({});
+        let mut exchange = |cmd, body: &[u8]| {
+            let result = request(json!({
+                "op":"exchange", "scope":scope, "simulator":simulator,
+                "data":frame(scope, cmd, body)
+            }));
+            simulator = result["simulator"].clone();
+            result["reply"].clone()
+        };
+        assert_eq!(exchange(0xb0, &[7, 64, 2, 1]), json!([0xf0, 0xb0]));
+        assert_eq!(exchange(0xb4, &[4, 3, 1, 16]), json!([0xf0, 0xb4]));
+        assert_eq!(
+            exchange(0xb6, &[0]),
+            json!(frame(scope, 0xb9, &[1, 7, 64, 2, 4, 3, 0, 16, 1, 0, 0, 3]))
+        );
+        exchange(0xb0, &[1, 2, 0, 0]);
+        exchange(0xb4, &[0, 0, 0, 0]);
+        assert_eq!(
+            exchange(0xb6, &[]),
+            json!(frame(scope, 0xb9, &[1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 6]))
+        );
+    }
+}
+
+#[test]
+fn host_timeline_boundaries_apply_to_every_optional_length_before_mutation() {
+    for scope in [Scope::Include, Scope::Exclude] {
+        let mut sim = Simulator::default();
+        for (cmd, min, max, field, limit) in [
+            (0xb3, 12, 14, 0, 15),
+            (0xb4, 1, 4, 0, 4),
+            (0xb4, 4, 4, 3, 16),
+        ] {
+            for len in min..=max {
+                for value in 0..=u8::MAX {
+                    let mut body = vec![0; len];
+                    body[field] = value;
+                    let bytes = frame(scope, cmd, &body);
+                    let before = sim.clone();
+                    let reply = sim.exchange(scope, &bytes);
+                    if value <= limit {
+                        assert_eq!(reply.unwrap(), [0xf0, cmd]);
+                        assert_eq!(sim.sequence, before.sequence.wrapping_add(1));
+                    } else {
+                        assert!(reply.is_err(), "{cmd:02X} {len} {field} {value}");
+                        assert_eq!(json!(sim), json!(before));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -814,5 +873,325 @@ fn panel_input_is_independent_of_telemetry_and_output() {
         let data = parse(sample).unwrap();
         assert_eq!(Scope::Include.host(&data).unwrap().0, 0xb1);
         assert!(Scope::Exclude.host(&data).is_err());
+    }
+}
+
+#[test]
+fn panel_change_requests_obey_the_same_boundaries_as_notifications() {
+    let mut panel = json!({
+        "model": 1, "seq": 255, "group": 15, "on": true,
+        "dim": 0, "cct": 18, "changed": 7
+    });
+    for (field, bad) in [
+        ("model", 0),
+        ("model", 6),
+        ("seq", 256),
+        ("group", -1),
+        ("group", 16),
+        ("dim", 101),
+        ("cct", 17),
+        ("cct", 101),
+        ("changed", 0),
+        ("changed", 8),
+        ("rgb", 0),
+    ] {
+        let mut invalid = panel.clone();
+        invalid[field] = json!(bad);
+        assert!(evaluate(&json!({"op":"panelChanges","panel":invalid})).is_err());
+    }
+    for dim in 0..=100 {
+        for cct in [18, 27, 65, 100] {
+            panel["dim"] = json!(dim);
+            panel["cct"] = json!(cct);
+            assert_eq!(
+                request(json!({"op":"panelChanges","panel":panel})),
+                json!([{"command":"on"},{"command":"temperature","value":cct*100},{"command":"dim","value":dim}])
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_hsi_preserves_raw_saturation_without_wrapping_or_guessing_rgb() {
+    for field in [
+        json!({"hue": -1}),
+        json!({"hue": 361}),
+        json!({"hue": 65536}),
+        json!({"sat": -1}),
+        json!({"sat": 256}),
+        json!({"sat": 0.5}),
+        json!({"rgb": [0, 0, 0]}),
+        json!({"rgb": [0, 256, -1]}),
+    ] {
+        assert!(
+            evaluate(&json!({"op":"color","scope":"include","trigger":false,"light":field}))
+                .is_err()
+        );
+    }
+    for hue in [0u16, 255, 256, 360] {
+        for sat in [0u8, 100, 255] {
+            let expected = [hue as u8, (hue >> 8) as u8, sat, 0, 0, 0];
+            let result = request(
+                json!({"op":"color","scope":"include","trigger":false,"light":{"hue":hue,"sat":sat}}),
+            );
+            assert_eq!(result, json!(frame(Scope::Include, 0xb2, &expected)));
+        }
+    }
+}
+
+#[test]
+fn invalid_report_lengths_cannot_turn_payloads_into_receipts_or_panel_events() {
+    use lumasync::wire::{Framer, Incoming};
+    for scope in [Scope::Include, Scope::Exclude] {
+        let event = parse("F0BE080102010A01052E0712").unwrap();
+        let status = scope.encode(0xb9, &[0; 12]).unwrap();
+        for cmd in [0xb8, 0xb9, 0xba] {
+            let len = lengths(cmd).unwrap().0;
+            let mut payload = vec![0; len];
+            payload[1..3].copy_from_slice(&[0xf0, 0xb1]);
+            payload[len - 2..].copy_from_slice(&[0xf0, 0xb2]);
+            for body in [payload.as_slice(), &event]
+                .into_iter()
+                .filter(|b| b.len() == len)
+            {
+                let mut damaged = scope.encode(cmd, body).unwrap();
+                for bad in [0, len as u8 - 1, len as u8 + 1, 255] {
+                    damaged[2] = bad;
+                    let input = [&damaged[..], &[0xf0, 0xb1], &status].concat();
+                    for split in 0..=input.len() {
+                        let mut framer = Framer::default();
+                        let mut tail = Vec::new();
+                        let mut replies = Vec::new();
+                        for chunk in [&input[..split], &input[split..]] {
+                            tail.extend_from_slice(chunk);
+                            let (frames, suffix) = framer.incoming(scope, &tail);
+                            for frame in frames {
+                                match frame {
+                                    Incoming::Reply(p, _) => replies.push(p.cmd),
+                                    Incoming::Panel(..) => panic!("panel event inside {cmd:X}"),
+                                    Incoming::Corrupt(_) => (),
+                                }
+                            }
+                            assert!(suffix.len() < 16);
+                            tail = suffix.to_vec();
+                        }
+                        assert_eq!(replies, [0xb1, 0xb9], "{cmd:X} length {bad}, split {split}");
+                        assert!(tail.is_empty());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stream_retains_at_most_a_partial_frame_and_matches_only_real_replies() {
+    use lumasync::wire::{Framer, Incoming};
+    for scope in [Scope::Include, Scope::Exclude] {
+        let status = scope.encode(0xb9, &[0; 12]).unwrap();
+        let event = parse("F0BE080102010A01052E0712").unwrap();
+        let mut corrupted_echo = scope.encode(0xba, &event).unwrap();
+        corrupted_echo[15] ^= 1;
+        let input = [
+            &[0xf0, 0xbe, 0xf0, 0xb6][..],
+            &corrupted_echo,
+            &event,
+            &status,
+        ]
+        .concat();
+        for n in 1..=input.len() {
+            let mut framer = Framer::default();
+            let mut tail = Vec::new();
+            let (mut changes, mut answers) = (0, 0);
+            for chunk in input.chunks(n) {
+                tail.extend_from_slice(chunk);
+                let (frames, suffix) = framer.incoming(scope, &tail);
+                assert!(suffix.len() < 16);
+                for item in frames {
+                    match item {
+                        Incoming::Panel(_, _) => changes += 1,
+                        Incoming::Reply(p, _) if p.answers(0xb6) => answers += 1,
+                        _ => (),
+                    }
+                }
+                tail = suffix.to_vec();
+            }
+            assert_eq!((changes, answers, tail.len()), (1, 1, 0));
+        }
+        for dropped in 0..status.len() {
+            let mut partial = status.clone();
+            partial.remove(dropped);
+            partial.extend_from_slice(&status);
+            let (frames, tail) = Framer::default().incoming(scope, &partial);
+            assert!(tail.is_empty());
+            assert!(frames
+                .iter()
+                .any(|item| matches!(item, Incoming::Reply(p, _) if p.answers(0xb6))));
+        }
+    }
+}
+
+#[test]
+fn telemetry_rejects_out_of_range_fields_even_with_a_valid_crc() {
+    for scope in [Scope::Include, Scope::Exclude] {
+        for value in 0..=u8::MAX {
+            for (cmd, len, index, valid) in [
+                (0xb8, 9, 1, value <= 1),                  // peak or restore
+                (0xb9, 12, 7, value <= 16),                // timeline capacity
+                (0xba, 12, 0, value < 16 || value == 255), // step or live
+            ] {
+                let mut body = vec![0; len];
+                body[index] = value;
+                let bytes = frame(scope, cmd, &body);
+                // Offline diagnostics also frame deliberately invalid telemetry.
+                assert_eq!(scope.encode(cmd, &body).unwrap(), bytes);
+                assert_eq!(scope.decode(&bytes).is_ok(), valid, "{cmd:x} {value}");
+                let packet = Packet {
+                    cmd,
+                    payload: Some(body),
+                };
+                assert_eq!(packet.answers(0xb6), cmd == 0xb9 && valid);
+                assert_eq!(packet.web().get("info").is_some(), valid);
+                assert_eq!(packet.cli(&bytes).get("info").is_some(), valid);
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_and_coalesced_requests_cannot_advance_the_simulator() {
+    for scope in [Scope::Include, Scope::Exclude] {
+        let mut sim = Simulator {
+            sequence: 254,
+            ..Simulator::default()
+        };
+        // Raw B1 fields may contain sync bytes and unknown group or power values.
+        let raw = [0xf0, 0xff, 0xa5, 0, 0xff, 0x80];
+        let light = frame(scope, 0xb1, &raw);
+        sim.exchange(scope, &light).unwrap();
+        assert_eq!(sim.light, hex(&raw));
+        let before = json!(sim);
+        let query = frame(scope, 0xb6, &[0]);
+        for (cmd, _, len) in COMMANDS {
+            let bytes = frame(scope, cmd, &vec![0; len]);
+            for end in 0..bytes.len() {
+                // Even a valid two-byte ACK must never be executed as a request.
+                assert!(sim.exchange(scope, &bytes[..end]).is_err(), "{cmd:x} {end}");
+            }
+            let combined = [bytes.as_slice(), &query].concat();
+            assert!(sim.exchange(scope, &combined).is_err());
+            assert_eq!(json!(sim), before);
+        }
+        let reply = sim.exchange(scope, &query).unwrap();
+        assert_eq!(scope.decode(&reply).unwrap().web()["info"]["seq"], 0);
+    }
+}
+
+#[test]
+fn panel_snapshots_obey_the_same_ranges_as_wire_events() {
+    let event = frame(Scope::Include, 0xbe, &[1, 5, 255, 15, 1, 100, 100, 7]);
+    for end in 0..event.len() {
+        assert!(evaluate(&json!({"op":"panel","data":&event[..end]})).is_err());
+    }
+    let two = event.repeat(2);
+    assert!(evaluate(&json!({"op":"panel","data":two})).is_err());
+
+    let panel = request(json!({"op":"panel","data":event}));
+    assert_eq!(
+        request(json!({"op":"panelChanges","panel":panel})),
+        json!([
+            {"command":"on"}, {"command":"temperature","value":10000}, {"command":"dim","value":100}
+        ])
+    );
+    for (field, invalid) in [
+        ("model", 0),
+        ("model", 6),
+        ("group", 16),
+        ("dim", 101),
+        ("cct", 17),
+        ("cct", 101),
+        ("changed", 0),
+        ("changed", 9),
+    ] {
+        let mut bad = panel.clone();
+        bad[field] = json!(invalid);
+        assert!(
+            evaluate(&json!({"op":"panelChanges","panel":bad})).is_err(),
+            "{field} {invalid}"
+        );
+    }
+}
+
+#[test]
+fn missing_preset_snapshot_cannot_be_interpreted_as_a_delete() {
+    let state =
+        request(json!({"op":"preset","state":{},"name":"Look","scene":{"light":{"dim":35}}}));
+    let mut edit = json!({"op":"preset","state":state,"name":"Look"});
+    assert!(evaluate(&edit).is_err());
+    edit["scene"] = Value::Null;
+    assert_eq!(request(edit)["scenes"], json!([]));
+}
+
+#[test]
+fn impossible_simulator_state_cannot_emit_an_invalid_status_frame() {
+    let query = frame(Scope::Include, 0xb6, &[0]);
+    for count in [17, 255] {
+        let mut sim = Simulator {
+            count,
+            sequence: 255,
+            ..Simulator::default()
+        };
+        assert!(sim.exchange(Scope::Include, &query).is_err());
+        assert_eq!(sim.sequence, 255);
+    }
+}
+
+#[test]
+fn partial_packet_values_cannot_render_or_answer_as_complete_telemetry() {
+    // The fields are public, so callers may supply a packet without Scope::decode.
+    for (cmd, min, _) in COMMANDS {
+        for len in 0..min {
+            let packet = Packet {
+                cmd,
+                payload: Some(vec![0; len]),
+            };
+            assert!(packet.web().get("info").is_none());
+            assert!(packet.cli(&[]).get("info").is_none());
+            assert!(!packet.answers(0xb6));
+        }
+        if cmd > 0xb6 {
+            let prefix = Packet { cmd, payload: None };
+            assert_ne!(prefix.web()["ack"], true);
+            assert_eq!(prefix.cli(&[0xf0, cmd])["ack"], false);
+        }
+    }
+}
+
+#[test]
+fn replies_match_only_their_request_and_never_an_echo() {
+    for cmd in 0..=u8::MAX {
+        let short = Packet { cmd, payload: None };
+        for request in 0..=u8::MAX {
+            assert_eq!(
+                short.answers(request),
+                request == cmd && (0xb0..=0xb5).contains(&cmd),
+                "short {cmd:02X}, request {request:02X}"
+            );
+        }
+    }
+    for (cmd, min, max) in COMMANDS {
+        for len in min..=max {
+            let full = Packet {
+                cmd,
+                payload: Some(vec![0; len]),
+            };
+            for request in 0..=u8::MAX {
+                assert_eq!(
+                    full.answers(request),
+                    cmd == 0xb9 && request == 0xb6,
+                    "full {cmd:02X}, length {len}, request {request:02X}"
+                );
+            }
+        }
     }
 }

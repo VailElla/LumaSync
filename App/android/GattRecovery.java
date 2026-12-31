@@ -21,6 +21,7 @@ final class GattRecovery {
     GattRecovery(Driver driver) { this.driver = driver; }
 
     int ready() {
+        if (subscribed()) return generation;
         reset();
         established = true;
         return ++generation;

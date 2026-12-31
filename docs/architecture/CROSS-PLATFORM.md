@@ -75,7 +75,7 @@ The output accepts one outstanding command at a time. Live white-light sliders a
 
 Manual packet construction for other profiles is under **Advanced · protocol tools** for manual interoperability work. They do not appear as discovered or verified lamps.
 
-| Profile | Available in 0.1.6 | Verification boundary |
+| Profile | Available in 0.1.7 | Verification boundary |
 | --- | --- | --- |
 | A / D | Mesh Proxy GATT, manual and file key import, complete externally authenticated PDUs | No automatic vendor application packet construction, IV sync or Mesh key use until layouts are verified |
 | B | FEE9 GATT and little-endian XMODEM over a supplied body | Enter the complete characteristic UUID |

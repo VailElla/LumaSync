@@ -50,10 +50,25 @@ import Foundation
       bridge.call("manual", frame, false, "include", replies, 8000, "", "")
       precondition(bridge.call("next", 110)!.isObject)
       if replies {
-        precondition(bridge.call("response", [240, 177])!.toBool() && bridge.busy)
+        let ack = bridge.call("response", [240, 177], "include")!.toArray() as! [UInt8]
+        precondition(ack == [240, 177] && bridge.busy)
       }
       precondition(bridge.writeEvent() == "written" && !bridge.busy)
     }
+    let query: [UInt8] = [240, 182, 1, 0, 216]
+    let status: [UInt8] = [240, 185, 12, 2, 7, 64, 0, 1, 0, 0, 1, 0, 10, 2, 3, 69]
+    bridge.call("response", Array(status.prefix(4)), "include")
+    bridge.call("manual", query, false, "include", true, 8000, "", "")
+    precondition(bridge.call("next", 111)!.isObject)
+    precondition(bridge.writeEvent() == "written" && bridge.busy)
+    let old = bridge.call("response", Array(status.dropFirst(4)), "include")!.toArray()!
+    precondition(old.isEmpty && bridge.busy)
+    bridge.call("response", [240, 182])
+    precondition(bridge.busy)
+    let head = bridge.call("response", Array(status.prefix(9)), "include")!.toArray()!
+    precondition(head.isEmpty && bridge.busy)
+    let reply = bridge.call("response", Array(status.dropFirst(9)), "include")!.toArray() as! [UInt8]
+    precondition(reply == status && !bridge.busy)
     print("App-process follow simulation passed")
   }
 }

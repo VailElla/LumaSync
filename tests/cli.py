@@ -1,11 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
 """Exercise the installed executable as an agent would. No hardware or user state."""
+from contextlib import contextmanager
 import json
 from concurrent.futures import ThreadPoolExecutor
 import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from release import platform_release
+
+
+@contextmanager
+def server_process(exe, state, timeout):
+    # A broken launcher can stay alive without printing a startup record.
+    with subprocess.Popen([exe, "--json", "--state", state, "serve"], stdout=subprocess.PIPE) as server, \
+            ThreadPoolExecutor(max_workers=1) as reader:
+        try:
+            line = reader.submit(server.stdout.readline, 65536).result(timeout=timeout)
+            if not line:
+                raise RuntimeError("Desktop server exited before announcing its URL")
+            yield json.loads(line)
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=5)
+
+
+@contextmanager
+def running_server(exe, state, timeout=10):
+    # Parallel checkouts can overlap briefly. Never connect to the other process.
+    deadline = time.monotonic() + timeout
+    while True:
+        with server_process(exe, state, deadline - time.monotonic()) as startup:
+            if startup.get("ok") is True:
+                url = startup["result"]["url"]
+                if url != "http://127.0.0.1:43167/":
+                    raise RuntimeError("Expected the desktop server on loopback port 43167")
+                yield url
+                return
+            error = startup.get("error", "")
+            if not (error.startswith("Unable to bind 127.0.0.1:43167:")
+                    and error.endswith(("(os error 48)", "(os error 98)", "(os error 10048)"))):
+                raise RuntimeError("Desktop server failed to start")
+        if time.monotonic() + 0.2 >= deadline:
+            raise RuntimeError("Loopback port 43167 is already in use")
+        time.sleep(0.2)
+
 
 def verify_windows_icon(exe):
     # Ask the same Windows shell API that provides the large and small Explorer icons.
@@ -22,22 +71,43 @@ def verify_windows_icon(exe):
 
 
 def verify(exe):
+    if not __debug__:
+        raise SystemExit("CLI checks require Python assertions. Disable Python optimization.")
     if sys.platform == "win32":
         verify_windows_icon(exe)
     with tempfile.TemporaryDirectory() as tmp:
-        state = str(pathlib.Path(tmp) / "session.json")
+        state = pathlib.Path(tmp) / "测试 studio.json"
         count = 0
-        def call(*args, fail=False):
+        def call(*args, fail=False, session=state):
             nonlocal count
-            result = subprocess.run([exe, "--json", "--state", state, *args],
+            result = subprocess.run([exe, "--json", "--state", session, *args],
                                     capture_output=True, timeout=10, encoding="utf-8")
             count += 1
             assert result.returncode == (2 if fail else 0), (args, result)
             assert not result.stderr, result.stderr
             data = json.loads(result.stdout)
-            assert data["ok"] == (not fail), (args, data)
+            assert data["ok"] is (not fail), (args, data)
+            if fail:
+                assert isinstance(data.get("error"), str) and data["error"] and "result" not in data
+            else:
+                assert "result" in data and "error" not in data
             return data.get("result")
-        assert call("version") == "0.1.6"
+        assert call("version") == platform_release().version
+        # Disposable sessions cannot persist changes or overwrite a damaged studio.
+        initial = call("group", "A", session=":memory:")
+        assert call("group", "A", "manual=21", session=":memory:")["manual"] == 21
+        assert call("group", "A", session=":memory:") == initial
+        damaged = pathlib.Path(tmp) / "truncated.json"
+        damaged.write_bytes(b'{"state":')
+        call("status", session=damaged, fail=True)
+        call("group", "A", "manual=55", session=damaged, fail=True)
+        assert damaged.read_bytes() == b'{"state":'
+        directory = pathlib.Path(tmp) / "directory"
+        directory.mkdir()
+        call("group", "A", "manual=55", session=directory, fail=True)
+        assert call("group", "A") == initial
+        call("group", "A", "manual=50000000", fail=True)
+        assert call("group", "A") == initial
         assert call("devices") == []
         assert call("mock", "devices")[0]["id"] == "mock"
         assert call("panel", "decode", "F0BE080102010A01282B048B")["cct"] == 43
@@ -83,8 +153,15 @@ def verify(exe):
         call("tcm", "B", fail=True)
         call("settings", "standardOnly=on")
         assert call("shot", "B", "standard=152", "direct=0")["path"] == "standard"
-        for scope in ["include", "exclude"]:
+        for scope, crc in [("include", "D5"), ("exclude", "75")]:
             flags = ["--scope", scope]
+            # Same synthetic B1 as the Swift reference, with unknown raw fields.
+            raw = "80FF0200F0FE"
+            packet = "F0B106" + raw + crc
+            assert call(*flags, "frame", "encode", "B1", raw)["frame"] == packet
+            assert call(*flags, "frame", "decode", packet)["info"] == {
+                "targetMask": 128, "chGrp": 255, "powerOn": 2, "dim": 0, "cct": 240, "mode": 254}
+            call(*flags, "frame", "encode", "B1", "00"*256 + raw, fail=True)
             frame = call(*flags, "frame", "encode", "B1", "010001281E00")["frame"]
             assert call(*flags, "frame", "decode", frame)["payload"] == "010001281E00"
             assert call(*flags, "frame", "loop", frame)["frame"] == "F0B1"
@@ -142,14 +219,24 @@ def verify(exe):
             call("timeline", "add", "ms=5")
         call("timeline", "add", "ms=5", fail=True)
         call("mock","reset","confirm")
-        server = subprocess.Popen([exe, "--json", "--state", state, "serve"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            url = json.loads(server.stdout.readline())["result"]["url"]
-            assert url == "http://127.0.0.1:43167/"
+        with running_server(exe, state) as url:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            for page in ["", "client.js", "appearance.js", "engine.js", "core.js", "wire.js", "transport.js", "session.js", "ui.js", "legal.js", "style.css"]:
+            # Desktop replaces the deferred scripts with a single ordered bundle.
+            scripts = ["engine.js", "core.js", "wire.js", "transport.js", "legal.js", "session.js", "ui.js"]
+            for page in ["", "client.js", "appearance.js", "style.css", *scripts]:
                 with opener.open(url+page, timeout=4) as resp:
-                    assert resp.status == 200 and len(resp.read()) > 300, page
+                    payload = resp.read()
+                    assert resp.status == 200 and len(payload) > 300, page
+                    if not page:
+                        assert payload.count(b'src="client.js"') == 1
+                        assert all(f'src="{name}"'.encode() not in payload for name in scripts)
+                    elif page == "client.js":
+                        offset = 0
+                        for name in scripts:
+                            source = (ROOT / "App/web" / name).read_bytes()
+                            offset = payload.index(source, offset) + len(source)
+                    else:
+                        assert payload == (ROOT / "App/web" / page).read_bytes(), page
             for page in ["lumasync.svg", "lumasync-dark.svg", "lumasync-mono.svg", "lumasync-mask.svg", "favicon.ico", "fixtures.svg"]:
                 with opener.open(url+page, timeout=4) as resp:
                     assert resp.headers.get_content_type() == "image/svg+xml"
@@ -205,6 +292,11 @@ def verify(exe):
             known = {"owner":"34"*16, "scope":"include", "detected":True}
             assert ui(**known)["ok"]
             assert call("--live","bridge","query")["tx"] == "F0B60100D8"
+            query = ui(**known)["result"]["delivery"]
+            receipt = {"status":"acknowledged","response":"F0B6","id":query["id"]}
+            assert not ui(**known,receipt=receipt)["ok"]
+            receipt["response"] = "F0B90C0207400001000001000A020345"
+            assert ui(**known,receipt=receipt)["ok"]
             assert ui(**known, release=True)["ok"]
             assert call("devices") == []
             publisher = {"owner":"56"*16,"direct":True}
@@ -248,9 +340,8 @@ def verify(exe):
             assert call("devices")==[]
             print(json.dumps({"checks":count,"mock":"passed","cli":"passed",
                               "desktop":"concurrency, conflict, shared device, telemetry and assets passed"}))
-        finally:
-            server.terminate()
-            server.wait(timeout=5)
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: python3 tests/cli.py EXECUTABLE")
     verify(str(pathlib.Path(sys.argv[1]).resolve()))

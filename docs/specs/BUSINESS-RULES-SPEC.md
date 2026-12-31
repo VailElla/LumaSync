@@ -33,6 +33,8 @@ Percentage controls include every integer from 0 through 100. Zero requests zero
 | Master overdrive (`OD`) | **OFF** (single toggle only) | Remember user choice (including ON) | Preserve explicit choice |
 | TTL transmit protocol | **Standard legacy** | Remember user choice | Preserve explicit choice |
 | Direct-EV linear TTL protocol | Manual opt-in only | Remember user choice | Preserve explicit choice |
+| Receiver protocol selection | **Automatic** | Remember Standard-only choice | Preserve independently of transmit protocol |
+| Manual conversion step | **0.1 EV** | Remember third-stop choice | Preserve explicit choice |
 | Built-in modeling lamp enhancements | **ON** (where hardware supports) | Remember user choice | Preserve explicit choice |
 | Standalone continuous-light management | **OFF** (single master toggle; hide if inapplicable) | Remember user choice | Preserve explicit choice |
 
@@ -55,8 +57,8 @@ For receivers supporting automatic protocol selection, evaluate **each shot even
 - Rules:
   - Select **exactly one** path per shot per group.
   - Never borrow a protocol value from a previous shot event.
-  - Never double-apply exposure compensation (FEC).
-  - Retain an explicit **Standard-only** receiver setting for strict compatibility.
+  - Standard energy already includes exposure compensation (FEC). Apply FEC only to a Direct-EV meter reading that the camera has not compensated.
+  - Retain an explicit **Standard-only** receiver setting for strict compatibility. Preserve this choice independently of the transmit protocol. Older settings without this preference keep automatic reception.
   - Mixed fleet guidance: when sharing a scene with unmodified or standard-only receivers, recommend switching the transmitter to Standard; auto-receive lamps do not need to switch manually.
 
 ### D2 — Transmitter-Authoritative Clamping (`LOW` / `OD`)
@@ -73,7 +75,8 @@ When toggling range limits on the master or app controller:
 ### D3 — TCM (TTL Convert to Manual)
 
 - TCM uses the **most recent valid and applicable TTL main-exposure result** for the **same group**.
-- Half-press cancellations or pre-flash-only events MUST NOT overwrite the stored result.
+- The offline shot simulator defaults to main exposure when the phase is omitted.
+- Half-press cancellations, pre-flash-only events and invalid exposures MUST NOT overwrite the stored result.
 - TCM does not force a re-shoot and does not require a separate history screen.
 - Strictly forbid cross-group leakage or double-counting FEC.
 - If no valid TTL exposure record exists for that group, retain the profile's existing fallback behavior (do not fabricate an exposure value).
@@ -93,7 +96,8 @@ To prevent historical 8-bit modular wraparound defects (where negative FEC under
 - **Manual Power Scale**: `10 units / EV` (`0.1 EV` step; `0x00 = 1/1`, `0x50 = 1/256`, `0x64 = 1/1024`, `0x82 = 1/8192`).
 - **Linear TCM Mapping**:
   - `m_01 = clamp(floor(((192 - eff_b0) * 10 + 4) / 8), 0, M_max)`
-  - When UI step mode is `0.3 EV`, round to the nearest third-stop grid position (`10q + {0, 3, 7}`) before clamping to `M_max`.
+  - The profile floor `M_max` must fit in one unsigned byte.
+  - When UI step mode is `0.3 EV`, round to the nearest third-stop grid position (`10q + {0, 3, 7}`) before clamping to `M_max`. Resolve equal distances toward lower power.
 - **Hardware TTL Limits**: Respect each camera mount and transmitter hardware's genuine TTL channel limits. Do NOT synthesize unsupported 16-channel TTL metering.
 
 ---
@@ -112,6 +116,8 @@ To prevent historical 8-bit modular wraparound defects (where negative FEC under
 - First-time store, overwrite, and delete actions on compact hardware/touch surfaces require a **two-step explicit confirmation** at a distinct target area.
 - Repeated taps on the original button must NOT commit the write.
 - Switching preset slots or tapping Cancel discards the pending confirmation.
+- Confirmation applies only to the request that was presented. A new request replaces the previous one, even for the same slot. A delayed or repeated confirmation cannot commit or cancel a different request.
+- A save commits the scene snapshot captured at request time. Only an explicit deletion may remove a scene. A missing snapshot on a save is an error.
 
 ---
 

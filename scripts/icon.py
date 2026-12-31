@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Export the three approved LumaSync masters for the native shells."""
 from functools import lru_cache
+from importlib.util import find_spec
 import io
 import json
 from pathlib import Path
@@ -16,6 +17,11 @@ WINDOWS = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256)
 MAC = (16, 32, 128, 256, 512)
 SVG = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG)
+
+
+def require_renderer():
+    if find_spec("PIL") is None or find_spec("resvg_py") is None:
+        raise SystemExit("Install icon tools with python3 -m pip install -r scripts/requirements-icons.txt")
 
 
 def layers(style):
@@ -60,6 +66,7 @@ def image(size, style, *, full_bleed=False, mac=False):
 
 
 def apple(catalog):
+    require_renderer()
     iconset = catalog / "AppIcon.appiconset"
     iconset.mkdir(exist_ok=True, parents=True)
     info = {"info": {"author": "xcode", "version": 1}}
@@ -102,6 +109,7 @@ def apple(catalog):
 
 
 def windows(path, style="light"):
+    require_renderer()
     directory = bytearray(struct.pack("<HHH", 0, 1, len(WINDOWS)))
     data = bytearray()
     for size in WINDOWS:

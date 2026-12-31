@@ -171,3 +171,79 @@ fn panel_preserves_every_percent_including_zero_independently_of_power() {
         );
     }
 }
+
+#[test]
+fn invalid_panel_snapshots_never_generate_lamp_commands() {
+    let original = read_panel(&parse("F0BE080102010A01052E0712").unwrap()).unwrap();
+    for value in 0..=u8::MAX {
+        let mut p = original;
+        p.model = value;
+        assert_eq!(!p.commands().is_empty(), (1..=5).contains(&value));
+        p = original;
+        p.group = value;
+        assert_eq!(!p.commands().is_empty(), value <= 15);
+        p = original;
+        p.dim = value;
+        assert_eq!(!p.commands().is_empty(), value <= 100);
+        p = original;
+        p.cct = value;
+        assert_eq!(!p.commands().is_empty(), (18..=100).contains(&value));
+        p = original;
+        p.changed = value;
+        assert_eq!(!p.commands().is_empty(), (1..=7).contains(&value));
+    }
+}
+
+#[test]
+fn panel_power_and_change_mask_select_only_the_requested_fields() {
+    let mut panel = read_panel(&parse("F0BE080102010A01052E0712").unwrap()).unwrap();
+    for (mask, on, off) in [
+        (1, vec![On], vec![Off]),
+        (2, vec![Dim(5)], vec![]),
+        (3, vec![On, Dim(5)], vec![Off]),
+        (4, vec![Temperature(4600)], vec![]),
+        (5, vec![On, Temperature(4600)], vec![Off]),
+        (6, vec![Temperature(4600), Dim(5)], vec![]),
+        (7, vec![On, Temperature(4600), Dim(5)], vec![Off]),
+    ] {
+        panel.changed = mask;
+        panel.on = true;
+        assert_eq!(panel.commands(), on);
+        panel.on = false;
+        assert_eq!(panel.commands(), off);
+    }
+}
+
+#[test]
+fn relay_and_mobile_reject_partial_and_joined_elements_for_every_intent() {
+    for intent in [Pair, On, Off, Dim(100), Temperature(6500)] {
+        let packet = LAMP.packet(255, intent).unwrap();
+        for end in 0..packet.len() {
+            assert!(manufacturer(&packet[..end]).is_err());
+            assert!(mobile(&packet[..end]).is_err());
+        }
+        for extra in [vec![0], packet.clone()] {
+            let joined = [packet.clone(), extra].concat();
+            assert!(manufacturer(&joined).is_err());
+            assert!(mobile(&joined).is_err());
+        }
+    }
+}
+
+#[test]
+fn experimental_uuid_encoding_is_repeatable_and_rejects_unrepresentable_addresses() {
+    let packet = LAMP.packet(255, Dim(4)).unwrap();
+    let words = mobile(&packet).unwrap();
+    assert_eq!(words[2], 0x2004);
+    assert_eq!(mobile(&packet).unwrap(), words);
+    assert_eq!(decode_mobile(words).unwrap(), packet);
+
+    // The first address word XOR zero always duplicates the reference.
+    let output = Output {
+        id: [0, 0, 1],
+        group: 1,
+    };
+    let packet = output.packet(0, On).unwrap();
+    assert!(manufacturer(&packet).is_ok());
+    assert!(mobile(&packet).is_err());
+}

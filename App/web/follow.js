@@ -11,6 +11,11 @@ globalThis.Follow = class {
     this.route = route;
     this.input.select(route.panelGroup);
   }
+  replyStream(scope) {
+    if (this.stream?.codec.scope !== scope)
+      this.stream = new Wire.ResponseStream(new Wire.SerialBridgeV1(scope));
+    return this.stream;
+  }
   stop() {
     this.jobs = this.jobs.filter((item) => item.manual);
     this.route = null;
@@ -29,18 +34,18 @@ globalThis.Follow = class {
   lost() {
     // An ATT write already handed off may have reached the lamp.
     this.flight = null;
+    this.stream = null;
     this.jobs = this.jobs.filter((item) => !item.manual);
   }
   snapshot() {
-    const { cursor, progress, recent, latest } = this.input;
-    return JSON.stringify({
-      route: this.route, cursor, progress, recent: [...recent], latest,
-    });
+    return JSON.stringify({ route: this.route, ...this.input.history() });
   }
   restore(json) {
-    const { route, cursor, progress, recent, latest } = JSON.parse(json);
+    const { route, ...history } = JSON.parse(json);
+    this.disconnectOutput();
+    this.superseded = undefined;
     this.bind(route);
-    Object.assign(this.input, { cursor, progress, recent: new Map(recent), latest });
+    this.input.restore(history);
     return route;
   }
   panel(bytes, now = Date.now()) {
@@ -119,8 +124,11 @@ globalThis.Follow = class {
         });
         bytes[8] = this.reserve(bytes[8]);
       }
-      const stream = job.replies && !direct
-        ? new Wire.ResponseStream(new Wire.SerialBridgeV1(job.scope)) : null;
+      let stream;
+      if (job.replies && !direct) {
+        stream = this.replyStream(job.scope);
+        stream.begin(bytes[1]);
+      }
       this.flight = { manual: job.manual, direct, stream, cmd: bytes[1], value: job.value };
       return { bytes, expires: job.expires, seq: this.seq, publication: job.publication };
     }
@@ -142,17 +150,23 @@ globalThis.Follow = class {
     if (!flight.stream || flight.replied) this.finish();
     return !!(flight.manual && flight.direct);
   }
-  response(bytes) {
+  response(bytes, scope = this.route?.scope) {
     const flight = this.flight;
-    if (!flight?.stream) return true;
-    for (const r of flight.stream.push(bytes)) {
-      if (flight.cmd === 182 ? r.cmd === 185 && r.info : r.ack && r.cmd === flight.cmd) {
-        flight.replied = true;
-        if (flight.written) this.finish();
-        break;
-      }
+    // Subscriptions can deliver a report before binding or the first write.
+    const stream = flight?.stream ?? (scope ? this.replyStream(scope) : this.stream);
+    if (!stream) return [];
+    const { items, reply } = stream.read(bytes, flight?.cmd);
+    if (flight?.stream && reply) {
+      flight.replied = true;
+      if (flight.written) this.finish();
     }
-    // A follow ACK must never settle a manual request waiting in the UI.
-    return !!flight.manual;
+    if (flight?.stream ? !flight.manual : this.jobs.some((job) => job.manual && job.replies))
+      return [];
+    // The page may have missed a prefix while a dial write owned the link.
+    // Forward complete, validated packets so a payload cannot become an ACK.
+    return items.flatMap(({ cmd, ack, payload }) => {
+      if (ack) return [0xf0, cmd];
+      return payload ? stream.codec.encode(cmd, payload) : [];
+    });
   }
 };

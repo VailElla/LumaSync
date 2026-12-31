@@ -142,11 +142,6 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         ? !!window.webkit?.messageHandlers?.desktop
         : !!navigator.serial;
       this.idle();
-      if (publisher && !canHost && channel === "light")
-        document.addEventListener("visibilitychange", () => {
-          if (document.hidden && this.kind === "local")
-            this.event({ type: "closed" });
-        });
     }
     setCodec(scope) {
       this.codec = new SerialBridgeV1(scope);
@@ -154,7 +149,8 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     idle() {
       ++this.connection;
-      this.generation = undefined;
+      this.generation = this.lastGeneration = undefined;
+      this.busy = false;
       this.listeners?.abort();
       this.listeners = null;
       clearTimeout(this.timer);
@@ -182,31 +178,44 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       return this.bridge && (!this.detected || !!this.status);
     }
     connectingNow() {
+      const { connection } = this;
       this.connecting = true;
       this.scanning = false;
       this.timer = setTimeout(
-        () => this.event({ type: "error", text: "Connection timed out" }),
+        () => this.event({ type: "error", connection, text: "Connection timed out" }),
         this.profile === "Direct" ? 60000 : 15000,
       );
       this.onEvent({ type: "connecting" });
     }
     async close() {
-      const { reader, port, device } = this;
+      const { reader, port, device, serialWriter } = this;
       this.cancelPublication();
       this.keys.clear();
       if (publisher && this.kind === "local")
         radio("close", null, { connection: this.connection }).catch(() => {});
       else if (this.native && this.kind !== "idle") this.post({ op: "close" });
       this.port = this.reader = this.device = this.writer = null;
+      this.serialWriter = null;
       this.idle();
       device?.gatt?.disconnect();
-      if (reader) await reader.cancel().catch(() => {});
-      if (port) await port.close().catch(() => {});
+      if (port) {
+        await Promise.all([
+          reader?.cancel().catch(() => {}),
+          serialWriter?.abort(Error("Disconnected")).catch(() => {}),
+        ]);
+        await port.close().catch(() => {});
+      }
     }
     event(e) {
       if (this.kind === "idle") return;
       // A WebView may deliver an already posted event after a reconnect.
       if (e.connection != null && e.connection !== this.connection) return;
+      // Android keeps the selection across retries. A new subscription,
+      // however, must never inherit a callback posted by the previous GATT.
+      if (e.type === "ready") {
+        if (this.ready) return;
+        if (this.lastGeneration != null && !(e.generation > this.lastGeneration)) return;
+      } else if (e.generation != null && e.generation !== this.generation) return;
       if (e.type === "reconnecting") {
         // The native service owns retry timing. Retain only the selection.
         clearTimeout(this.timer);
@@ -262,7 +271,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           this.setCodec("include");
         }
         clearTimeout(this.timer);
-        this.generation = e.generation;
+        this.generation = this.lastGeneration = e.generation;
         this.ready = true;
         this.writeEvents = !!e.writeEvents;
         this.scanning = this.connecting = this.reconnecting = false;
@@ -275,13 +284,20 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         this.devices.push(e);
       }
       if (e.type === "data") {
+        if (!this.ready || !e.hex) return;
+        let data;
+        try {
+          data = parse(e.hex);
+        } catch {
+          return;
+        }
         if (this.profile === "Panel") {
-          if (this.ready) this.onEvent({ type: "input", bytes: parse(e.hex) });
-        } else if (this.profile === "Bridge") this.receive(parse(e.hex));
+          this.onEvent({ type: "input", bytes: data });
+        } else if (this.profile === "Bridge") this.receive(data);
         else
           this.onEvent({
             type: "notice",
-            text: "RX · " + parse(e.hex).length + " bytes",
+            text: "RX · " + data.length + " bytes",
           });
         return;
       }
@@ -289,19 +305,22 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
     }
     receive(bytes) {
       if (!this.bridge) return;
-      for (const r of this.stream.push(bytes)) {
-        this.pending?.accept(r);
+      const { stream, pending } = this;
+      const { items, reply } = stream.read(bytes, pending?.cmd);
+      for (const r of items) {
+        if (this.stream !== stream) break;
+        if (r === reply && pending === this.pending) pending?.accept(r);
         this.onEvent({ type: "rx", result: r });
       }
     }
     // The controller can acknowledge a command without confirming actual light output.
     // Keep just one unlabelled ACK in flight across the UI and the desktop CLI.
     request(frame, timeout = 3000, written, source) {
-      if (!this.bridge || this.pending)
+      if (!this.bridge || this.pending || this.nativeWrite || this.busy)
         return Promise.reject(Error("Device unavailable or busy"));
-      // An unsolicited or partially buffered B9 cannot complete a fresh query.
-      const query = frame[1] === 182;
-      if (query) this.stream.queue.length = 0;
+      const cmd = frame[1];
+      const query = cmd === 182;
+      this.stream.begin(cmd);
       return new Promise((resolve, reject) => {
         let settle;
         const done = new Promise((resume) => {
@@ -319,12 +338,10 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
         let sent = false,
           response;
         const request = (this.pending = {
+          cmd,
           done,
           fail: (error) => finish(reject, error),
           accept: (reply) => {
-            if (query) {
-              if (reply.cmd !== 185 || !reply.info) return;
-            } else if (!reply.ack || reply.cmd !== frame[1]) return;
             if (!sent) {
               response ??= reply;
               return;
@@ -333,11 +350,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
             finish(resolve, reply);
           },
         });
-        const timer = setTimeout(
-          () => request.fail(Error("No controller reply")),
-          timeout,
-        );
-        this.send(frame, source).then(() => {
+        const timer = setTimeout(() => {
+          if (this.pending !== request) return;
+          // A delayed ACK carries no transaction ID. Retire the connection
+          // before another write of the same command can be attempted.
+          request.fail(Error("No controller reply"));
+          this.event({ type: "error", text: "No controller reply" });
+        }, timeout);
+        this.send(frame, source, request).then(() => {
           if (this.pending !== request) return;
           sent = true;
           written?.();
@@ -454,6 +474,12 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.ready = false;
       try {
         if (publisher && kind === "local") {
+          if (!canHost && this.channel === "light") {
+            this.listeners = new AbortController();
+            document.addEventListener("visibilitychange", () => {
+              if (current() && document.hidden) this.event({ type: "closed" });
+            }, { signal: this.listeners.signal });
+          }
           await radio("open", null, { connection });
           if (current()) this.event({ type: "ready" });
         } else if (this.native) {
@@ -543,6 +569,7 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           if (profile === "Nearby" && !svc) {
             const services = [];
             for (const id of ["1828", "fee9", "a002"]) {
+              if (!current()) return;
               try {
                 await server.getPrimaryService(uuid(id));
                 services.push(id);
@@ -568,11 +595,14 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           if (notify) {
             const rx = await svc.getCharacteristic(notify);
             if (!current()) return;
+            if (rx.properties && !rx.properties.notify && !rx.properties.indicate)
+              throw Error("Notification characteristic unavailable");
             rx.addEventListener(
               "characteristicvaluechanged",
               (e) => {
                 if (!current()) return;
                 const v = e.target.value;
+                if (!v?.byteLength) return;
                 this.event({
                   type: "data",
                   hex: hex(
@@ -621,14 +651,13 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
       this.connectingNow();
       this.post({ op: "select", id });
     }
-    async send(frame, source) {
-      if (this.profile === "Panel" || !this.ready || this.busy)
+    async send(frame, source, owner) {
+      if (this.profile === "Panel" || !this.ready || this.busy ||
+          (this.pending && this.pending !== owner))
         throw Error("Device unavailable or busy");
       if (this.profile === "Bridge") {
-        const request = this.codec.decode(frame);
-        if (request.ack || request.cmd > 182) throw Error("Expected B0–B6");
-        if (!this.output && request.cmd !== 182)
-          throw Error("Read status first");
+        const cmd = this.codec.hostCommand(frame);
+        if (!this.output && cmd !== 182) throw Error("Read status first");
       }
       if (this.kind === "ble" && frame.length > 20)
         throw Error("Maximum 20 bytes per write");
@@ -665,21 +694,25 @@ globalThis.lumaReady = globalThis.lumaReady.then(() => {
           }
         });
       }
+      const connection = this.connection;
       this.busy = true;
       try {
         const data = Uint8Array.from(frame);
         if (this.port) {
           const writer = this.port.writable.getWriter();
+          this.serialWriter = writer;
           try {
             await writer.write(data);
           } finally {
+            if (this.serialWriter === writer) this.serialWriter = null;
             writer.releaseLock();
           }
         } else if (this.writer.properties.write)
           await this.writer.writeValueWithResponse(data);
         else await this.writer.writeValueWithoutResponse(data);
+        if (this.connection !== connection) throw Error("Disconnected");
       } finally {
-        this.busy = false;
+        if (this.connection === connection) this.busy = false;
       }
     }
   }
